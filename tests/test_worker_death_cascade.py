@@ -118,10 +118,37 @@ def test_build_preexec_respects_env(monkeypatch):
         monkeypatch.setenv("AGY_WORKER_PDEATHSIG", "1")
         assert agent_mod._build_worker_preexec() is None  # unavailable off-linux
         return
+    # The reap cgroup is process-wide: an earlier test that ran harness.cli.main() leaves it armed wherever the
+    # suite has a delegated cgroup. Set it for each half instead of inheriting it.
+    monkeypatch.setattr(agent_mod.reaper, "_REAP_CGROUP_PATH", None)
     monkeypatch.setenv("AGY_WORKER_PDEATHSIG", "1")
-    assert callable(agent_mod._build_worker_preexec())
+    assert agent_mod._build_worker_preexec() is agent_mod._worker_preexec
     monkeypatch.setenv("AGY_WORKER_PDEATHSIG", "0")
     assert agent_mod._build_worker_preexec() is None
+    # Opting out of PDEATHSIG still joins an active reap cgroup.
+    monkeypatch.setattr(agent_mod.reaper, "_REAP_CGROUP_PATH", "/sys/fs/cgroup/fixture")
+    assert agent_mod._build_worker_preexec() is agent_mod._worker_cgroup_preexec
+
+
+def test_strict_resurrectio_entry_never_loads_the_worker_preexec_or_reaper():
+    """The strict route returns before harness.cli, so neither cascade layer above is part of it."""
+    import subprocess
+
+    code = textwrap.dedent(
+        """
+        import sys
+        import harness.__main__ as entry
+        try:
+            entry.main(["resurrectio", "--help"])
+        except SystemExit:
+            pass
+        assert "agy_orchestrator.resurrectio.runtime" in sys.modules
+        loaded = {"harness.cli", "agy_orchestrator.core.agent", "agy_orchestrator.core.reaper"} & set(sys.modules)
+        assert not loaded, loaded
+        """
+    )
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    subprocess.run([sys.executable, "-B", "-c", code], cwd=root, check=True, capture_output=True, timeout=30)
 
 
 @pytest.mark.skipif(
