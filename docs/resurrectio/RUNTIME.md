@@ -52,6 +52,30 @@ Optional `"critique": true` enables bounded read-only post-verification review. 
 `critique.txt` is a model-authored note whose digest appears in the receipt. Model output never
 changes the verifier's verdict.
 
+## Direct cloud route
+
+By default a task uses the daemon on loopback and no key. A manifest that says
+`"route": "ollama-cloud-direct"` (and no `port`) speaks to `https://ollama.com/api` itself, with a bearer key
+([Ollama's authentication page](https://docs.ollama.com/api/authentication)). Name a key file, or set
+`OLLAMA_API_KEY`:
+
+```sh
+python -m harness resurrectio --state-dir "$STATE" --ollama-key-file "$KEY_FILE" run "$MANIFEST"
+```
+
+The file must be your own regular file, mode 0600 or 0400, not a link, and outside the source and run state.
+`resume` and `work` need the same option. The variable is removed from the runtime's environment when it is
+read; `/proc/<pid>/environ` still shows what the process started with to your own account, so prefer the file.
+
+The host and port are fixed, certificates and the host name are checked, no proxy variable is read and no
+redirect is followed. A 401 is `blocked` / `authorization`, a 429 `waiting_for_provider` / `rate_limited`,
+a certificate failure `blocked` / `tls`; the reply body is not kept. Call, token and time limits are the same
+as on loopback. The receipt's `model.route` says which route ran.
+
+The model is asked for by its tag without `-cloud`, and `/api/version` is not asked. This route has met only a
+loopback stand-in: that name and the hosted `/api/tags` and `/api/show` answers are not confirmed against
+ollama.com. A difference stops the run before any chat call. The `harness do` workers have no direct route.
+
 ## Operate and recover
 
 Supply a private absolute state directory on a verified durable local filesystem.

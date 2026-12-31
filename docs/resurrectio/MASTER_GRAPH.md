@@ -30,8 +30,49 @@ Node writes partition the task's write grants. One session produces a candidate 
 
 The joined tree must pass the overall oracle and every node oracle. Inspect `receipt.json` for candidate and joined-tree results and `artifact.diff` for the reviewed changes. The runtime leaves the source checkout untouched and produces the review receipt only when all gates pass.
 
+## A node that needs a Furnace job
+
+Add `"furnace": "python-tests"` to a node. That is the whole catalogue: the `python-unittest` recipe over
+`tests/`, 60 s. The manifest names the profile. The model has no tool for it and is told nothing about it.
+
+The node works as above, then writes a proposal (profile and changed files) into the run journal and the run
+stops at `waiting_for_broker`. The broker is a separate operator command against a private grant:
+
+```sh
+python -m harness resurrectio --state-dir "$STATE" broker step --grant "$GRANT" RUN_ID
+python -m harness resurrectio --state-dir "$STATE" broker cancel --grant "$GRANT" RUN_ID
+python -m harness resurrectio --state-dir "$STATE" broker revoke --grant "$GRANT"
+python -m harness resurrectio --state-dir "$STATE" resume RUN_ID
+```
+
+The grant is a 0600 JSON file of the operator's with `schema`, `grant_id`, `principal` (the local account
+name), `campaign`, `furnace_principal`, `client_checkout`, `state_dir`, `repository`, `commit` (the pinned
+base), `profile`, `count` and `expires_at`; the [run packet](JOINED_RUN_PACKET.md) shows one.
+
+One `step` does one thing and exits: it sends the pending proposal through the
+[bound handoff](FURNACE_ADAPTER.md), or reads back the job it already sent. The sent commit is the pinned base
+with the proposal's files; the broker builds it and the graph rebuilds it, so neither takes the other's word.
+The intent is in the journal before anything is prepared, and in the adapter's record before anything is sent.
+A crash leaves one of those, and a later `step` reads back and never sends again. One gap stays for the
+operator: a death between the adapter's record and the send leaves `unknown_effect` (`NO_RECORD`) for good.
+
+Revocation, expiry, a cancelled run and a passed run deadline each stop a send. None stops reading back a job
+already sent. A revocation that arrives after the client has answered `ready` may miss that send: cancel it.
+
+On `resume` the graph checks the collected receipt against the commit it rebuilt and runs the node's oracle on
+those bytes. A job that succeeded is not accepted unless the oracle is green. A rejection gets one repair
+session and a new proposal, which needs another count in the grant. A cancelled, refused or unusable job
+fails the node with no repair. The run's 600 s deadline covers the broker and the job too.
+
+The handoff records that NAS custody is required. Nothing in this path checks it: `review_required` means
+reviewed by nobody yet.
+
+With the adopted client pin, a bound send is refused (`reviewed_admission_cutoff_required`). The joined path
+has run on fixtures only, the candidate client and server over their fake pipes included.
+
 The offline checks run with a loopback model fixture and the kernel verifier. They cover read/write projection, scope and dependency refusal, no-op and green-baseline controls, restart after session completion, and separately green siblings whose interaction fails on the joined tree.
 
 ```sh
 python -m unittest discover -s tests -p test_resurrectio_graph.py -v
+python -m unittest discover -s tests -p test_resurrectio_joined.py -v
 ```

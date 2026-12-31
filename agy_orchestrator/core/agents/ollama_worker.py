@@ -14,6 +14,7 @@ import math
 import os
 import re
 import socket
+import ssl
 import stat
 import sys
 import threading
@@ -29,6 +30,11 @@ MAX_TRANSCRIPT = 512 * 1024
 MAX_TURNS = 12
 MAX_CALLS = 24
 MAX_LIST = 100
+# The one hosted endpoint the direct route speaks to. Neither is configurable.
+CLOUD_HOST = "ollama.com"
+CLOUD_PORT = 443
+KEY_VARIABLE = "OLLAMA_API_KEY"
+DIRECT_ROUTE = "ollama-cloud-direct"
 
 
 class WorkerError(RuntimeError):
@@ -37,6 +43,56 @@ class WorkerError(RuntimeError):
         self.kind = kind
         self.retry_after = retry_after
         self.remote_uncertain = remote_uncertain
+
+
+class CloudKey:
+    """A bearer key for ollama.com. It is not in its repr, cannot be pickled and is in no message."""
+
+    __slots__ = ("_value",)
+
+    def __init__(self, value):
+        if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9._~+/=-]{8,512}", value):
+            raise WorkerError("Ollama cloud key is not usable", kind="authorization")
+        self._value = value
+
+    def __repr__(self):
+        return "CloudKey(<redacted>)"
+
+    def __reduce__(self):
+        raise TypeError("a cloud key is not serialisable")
+
+    def authorization(self) -> str:
+        return "Bearer " + self._value
+
+
+def load_cloud_key(path=None) -> CloudKey:
+    """Read the named private file, or else OLLAMA_API_KEY. The variable leaves this process's
+    environment either way, so no later child inherits it."""
+    value = os.environ.pop(KEY_VARIABLE, None)
+    if path is None:
+        if not value:
+            raise WorkerError("no Ollama cloud key was supplied", kind="authorization")
+        return CloudKey(value)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        raise WorkerError("Ollama cloud key file cannot be opened", kind="authorization") from None
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid()
+                or info.st_mode & 0o177):
+            raise WorkerError("Ollama cloud key file must be this user's own regular file, mode 0600",
+                              kind="authorization")
+        # "replace" keeps the bytes out of a decoding error; the pattern then refuses them.
+        return CloudKey(stream.read(1025).decode("ascii", "replace").removesuffix("\n"))
+
+
+def _tls_context() -> ssl.SSLContext:
+    """Certificate and host name required. Unlike create_default_context it takes no SSLKEYLOGFILE."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_default_certs()
+    return context
 
 
 def daemon_port() -> int:
@@ -105,6 +161,7 @@ class ModelCapabilities:
     digest: str | None
     remote_model: str | None
     context_length: int | None
+    route: str = "loopback"
 
 
 @dataclass(frozen=True)
@@ -145,10 +202,11 @@ def _http_error(status, retry_after, path):
 
 
 class OllamaClient:
-    """Native HTTP against one literal loopback daemon. Each request owns its lease."""
+    """Native HTTP against one literal loopback daemon, or against ollama.com when an operator
+    hands it a cloud key. Each request owns its lease."""
 
     def __init__(self, port, model=DEFAULT_MODEL, *, cancel=None, admission=None,
-                 request_timeout=120):
+                 request_timeout=120, cloud_key=None):
         if type(port) is not int or not 1 <= port <= 65535:
             raise WorkerError("invalid daemon port", kind="configuration")
         if not isinstance(model, str) or not _MODEL_NAME.fullmatch(model):
@@ -161,6 +219,22 @@ class OllamaClient:
         self.cancel = cancel if cancel is not None else lambda: False
         self.admission = admission
         self.request_timeout = request_timeout
+        if cloud_key is not None and not isinstance(cloud_key, CloudKey):
+            raise WorkerError("invalid cloud key", kind="configuration")
+        self.cloud_key = cloud_key
+        self.route = "loopback" if cloud_key is None else DIRECT_ROUTE
+        # The hosted API names its models without the daemon's "-cloud" suffix.
+        self.wire_model = model if cloud_key is None else model.removesuffix("-cloud")
+
+    def _connection(self, timeout):
+        if self.cloud_key is None:
+            # Literal loopback, with no proxy, redirect or API key.
+            return http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout), {}
+        # One fixed host over verified TLS. http.client takes no proxy from the environment and
+        # follows no redirect.
+        connection = http.client.HTTPSConnection(CLOUD_HOST, CLOUD_PORT, timeout=timeout,
+                                                 context=_tls_context())
+        return connection, {"Authorization": self.cloud_key.authorization()}
 
     def check(self, deadline, *, remote_uncertain=False):
         if type(deadline) not in (float, int) or not math.isfinite(deadline):
@@ -180,10 +254,7 @@ class OllamaClient:
             # The request timeout starts after workflow/admission queueing.
             deadline = min(deadline, time.monotonic() + self.request_timeout)
             self.check(deadline)
-            # Literal loopback, with no proxy, redirect or API key.
-            connection = http.client.HTTPConnection(
-                "127.0.0.1", self.port, timeout=max(0.001, deadline - time.monotonic()),
-            )
+            connection, credential = self._connection(max(0.001, deadline - time.monotonic()))
             stopped = threading.Event()
             watcher = response = None
             sent = False
@@ -207,7 +278,8 @@ class OllamaClient:
                 watcher.start()
                 sent = True
                 connection.request("POST" if body is not None else "GET", path, body,
-                                   {"Content-Type": "application/json", "Connection": "close"})
+                                   {"Content-Type": "application/json", "Connection": "close",
+                                    **credential})
                 response = connection.getresponse()
                 if response.status != 200:
                     raise _http_error(response.status, response.getheader("Retry-After"), path)
@@ -224,7 +296,10 @@ class OllamaClient:
                     raise WorkerError("Ollama socket timed out", kind="timeout",
                                       remote_uncertain=uncertain) from None
                 if not sent:
-                    raise WorkerError("Ollama daemon is unreachable", kind="unavailable") from None
+                    if isinstance(exc, ssl.SSLCertVerificationError):
+                        raise WorkerError("Ollama cloud certificate did not verify", kind="tls") from None
+                    raise WorkerError("Ollama daemon is unreachable" if self.cloud_key is None
+                                      else "Ollama cloud is unreachable", kind="unavailable") from None
                 if isinstance(exc, http.client.IncompleteRead):
                     raise WorkerError("Ollama HTTP body ended early", kind="truncated",
                                       remote_uncertain=uncertain) from None
@@ -273,13 +348,16 @@ class OllamaClient:
     def discover(self, *, required=("completion", "tools"), deadline=None):
         if deadline is None:
             deadline = time.monotonic() + self.request_timeout
-        version = self._metadata("/api/version", None, deadline).get("version")
-        if not isinstance(version, str) or not re.fullmatch(r"[0-9][a-zA-Z0-9.+-]{0,79}", version):
-            raise WorkerError("Ollama version is absent or invalid", kind="discovery")
+        if self.cloud_key is None:
+            version = self._metadata("/api/version", None, deadline).get("version")
+            if not isinstance(version, str) or not re.fullmatch(r"[0-9][a-zA-Z0-9.+-]{0,79}", version):
+                raise WorkerError("Ollama version is absent or invalid", kind="discovery")
+        else:
+            version = "not-queried"  # the hosted API documents no version endpoint
         tags = self.tags(deadline=deadline)
-        if self.model not in tags:
+        if self.wire_model not in tags:
             raise WorkerError("pinned model tag is absent from daemon", kind="model_unavailable")
-        show = self._metadata("/api/show", _encode({"model": self.model}), deadline)
+        show = self._metadata("/api/show", _encode({"model": self.wire_model}), deadline)
         capabilities = show.get("capabilities")
         if not isinstance(capabilities, list) or not all(
             isinstance(value, str) and _IDENTIFIER.fullmatch(value) for value in capabilities
@@ -290,8 +368,9 @@ class OllamaClient:
         remote_model = show.get("remote_model")
         if not isinstance(remote_model, str) or not _MODEL_NAME.fullmatch(remote_model):
             remote_model = None
-        return ModelCapabilities(self.model, version, tuple(sorted(set(capabilities))), tags[self.model],
-                                 remote_model, _positive_integer(show.get("serving_context_length")))
+        return ModelCapabilities(self.wire_model, version, tuple(sorted(set(capabilities))),
+                                 tags[self.wire_model], remote_model,
+                                 _positive_integer(show.get("serving_context_length")), self.route)
 
     def chat(self, messages, tools, *, deadline, num_predict=4096,
              max_context_bytes=MAX_TRANSCRIPT, max_response_bytes=MAX_TRANSCRIPT,
@@ -300,7 +379,7 @@ class OllamaClient:
                 or type(max_context_bytes) is not int or not 1 <= max_context_bytes <= MAX_TRANSCRIPT
                 or type(max_response_bytes) is not int or not 1 <= max_response_bytes <= MAX_TRANSCRIPT):
             raise WorkerError("invalid chat limits", kind="configuration")
-        request = {"model": self.model, "messages": messages, "tools": tools,
+        request = {"model": self.wire_model, "messages": messages, "tools": tools,
                    "stream": True, "options": {"num_predict": num_predict}}
         if strict:
             # Disable server-side context dropping where supported. Treat token counts
