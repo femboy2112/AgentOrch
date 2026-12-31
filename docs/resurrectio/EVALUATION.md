@@ -4,7 +4,8 @@ Run from a reviewed AgentOrch checkout on unprivileged x86-64 Linux with the ver
 
 ```sh
 python -m unittest discover -s tests -p test_resurrectio_deployment.py -v
-python -m scripts.resurrectio_replay --output runs/resurrectio-replay-cloud-v3
+mkdir -p runs
+python -m scripts.resurrectio_replay --output runs/resurrectio-pinned-replay
 ```
 
 Use a new output path for each replay. `report.json` records the checked-out revision, dirty
@@ -52,23 +53,33 @@ failure was corrected and the 8-trial rerun returned 0 on a dirty campaign workt
 report was `runs/resurrectio-replay-cloud-v3/report.json` with SHA-256
 `f73ddc8ca9fd632187fa9ceab3c90515a4f0ef9a7c80b0bb43e8690e47c604dd`.
 
+The committed replay ran `python -m scripts.resurrectio_replay --output ../resurrectio-pinned-replay`
+in a clean detached worktree at `718557c0427cb9015e1d6f230b7ab24862dc368f`. It returned 0
+with eight matched outcomes. The JSON SHA-256 is
+`e4ee9e2c90956c0fef8959a1fd99958ca2cd73cdd2f580f7999ba32369e1d48e`. [Raw Cloud replay report](evidence/replay-cloud.json)
+
 | Trial | Outcome | Requests | Run wall, ms |
 |---|---|---:|---:|
-| Line normalization, direct | `review_required` | 2 | 1239.411 |
-| Line normalization, feedback | `review_required` | 2 | 1059.928 |
-| Inventory repair, feedback | `review_required` | 2 | 1382.810 |
-| Inventory repair, direct | `review_required` | 2 | 1305.754 |
-| No-op | `failed` | 1 | 525.935 |
-| Overfit first vector | `failed` | 2 | 831.668 |
-| Unauthorized path | `failed` | 2 | 540.087 |
-| Truncated tool turn | `unknown_effect` | 1 | 549.269 |
+| Line normalization, direct | `review_required` | 2 | 1165.233 |
+| Line normalization, feedback | `review_required` | 2 | 983.713 |
+| Inventory repair, feedback | `review_required` | 2 | 1277.535 |
+| Inventory repair, direct | `review_required` | 2 | 1019.200 |
+| No-op | `failed` | 1 | 536.538 |
+| Overfit first vector | `failed` | 2 | 691.091 |
+| Unauthorized path | `failed` | 2 | 496.350 |
+| Truncated tool turn | `unknown_effect` | 1 | 513.235 |
 
 The four successful candidates required the same number of scripted inference requests. These
 are single Cloud observations and give no estimate of Flash solve rate, throughput or suitable
 concurrency. All source checkouts remained clean. The unauthorized path and incomplete stream
 committed zero writes.
 
-In the same Cloud workspace the first five deployment tests passed. Running
+In the same Cloud workspace all seven deployment tests passed. Both holdout fixture baselines
+also stayed red in the real Bubblewrap verifier on seven cases each. This offline check used
+`prepare_pack` with `bytes(range(32))`, `Task.parse`, `source_files`, `snapshot`,
+`Sandbox.probe()` and `Sandbox.verify()`. The baseline source commits were
+`5d9ac02c20420bd800c05c482ad8be897b8de88c` and `e5884e6b4a8b502de3c2bfa1f3a52d7b3bce60df`.
+Running
 `python -m scripts.resurrectio_preflight --state-dir STATE --confirm-durable` with a private
 directory on the workspace overlay returned 1 as expected. The real Bubblewrap sandbox probe,
 cgroup v2 and platform checks passed. The overlay failed the deployment volume check.

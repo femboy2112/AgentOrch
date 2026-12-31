@@ -1,0 +1,1077 @@
+{
+  "corpus": "resurrectio-replay-v1",
+  "daemon": "scripted loopback; no model",
+  "model_tag": "deepseek-v4.1-flash:1214-cloud",
+  "pair_order": "AB/BA",
+  "runtime_python": "3.12.14",
+  "source_dirty": false,
+  "source_head": "718557c0427cb9015e1d6f230b7ab24862dc368f",
+  "trials": [
+    {
+      "expected_status": "review_required",
+      "manifest": {
+        "allow_cloud_source": true,
+        "commit": "8be6020be7e3d364aa0000feb6b627e8f8b8ba1c",
+        "id": "pair-1-a",
+        "mode": "direct",
+        "objective": "Update main.py to read one line on stdin, strip surrounding whitespace, convert the line to uppercase and print it with the prefix RESURRECTIO and a single separating space. Keep the trailing newline and use no dependencies.",
+        "oracle": {
+          "path": "oracle.json",
+          "sha256": "da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2"
+        },
+        "port": 45393,
+        "read_paths": [
+          "main.py"
+        ],
+        "repository": "repo",
+        "version": 1,
+        "write_paths": [
+          "main.py"
+        ]
+      },
+      "passed": true,
+      "promoted": {
+        "baseline": {
+          "cases": [
+            {
+              "case": 0,
+              "exit": 0,
+              "green": false,
+              "stdout_sha256": "430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482"
+            },
+            {
+              "case": 1,
+              "exit": 0,
+              "green": false,
+              "stdout_sha256": "430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482"
+            },
+            {
+              "case": 2,
+              "exit": 0,
+              "green": false,
+              "stdout_sha256": "430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482"
+            }
+          ],
+          "elapsed_ms": 236,
+          "green": false,
+          "oracle_sha256": "da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2",
+          "phase": "baseline",
+          "recipe": "python-stdio-v1",
+          "tree_sha256": "0225c13ebe8b3e2d0bb5224de818f611a7c2e2f63cef151800c280f812507e84"
+        },
+        "candidate": {
+          "cases": [
+            {
+              "case": 0,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "aef3b0b262291002630015c1abfff4547de6a84eee10f0d835783f45edd01eb5"
+            },
+            {
+              "case": 1,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "047b42896698437e32434db67eb2d132703c7077f0288249e2c4d6003e0b11c3"
+            },
+            {
+              "case": 2,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "256152fff98227c20d7f7b67ff41e0191ba161fc8a0f7d7d32175c1d34c69d25"
+            }
+          ],
+          "elapsed_ms": 273,
+          "green": true,
+          "oracle_sha256": "da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2",
+          "phase": "candidate-0",
+          "recipe": "python-stdio-v1",
+          "tree_sha256": "46600eed3c426605a7ce352bfcc4408131995800c0970127ba24c2d4b9487598"
+        },
+        "changed": [
+          "main.py"
+        ],
+        "commit": "8be6020be7e3d364aa0000feb6b627e8f8b8ba1c",
+        "critique_sha256": null,
+        "diff_sha256": "aa1af7420ce9497623a0325f2f7eb1f1d59b10ac7e2283d72585410975f37934",
+        "files": {
+          "main.py": "c00e15d4e45d76da08f5a685e3a27c476fafa2f2a7e8dc3ae258ae98d8d08426"
+        },
+        "final": {
+          "cases": [
+            {
+              "case": 0,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "aef3b0b262291002630015c1abfff4547de6a84eee10f0d835783f45edd01eb5"
+            },
+            {
+              "case": 1,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "047b42896698437e32434db67eb2d132703c7077f0288249e2c4d6003e0b11c3"
+            },
+            {
+              "case": 2,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "256152fff98227c20d7f7b67ff41e0191ba161fc8a0f7d7d32175c1d34c69d25"
+            }
+          ],
+          "elapsed_ms": 204,
+          "green": true,
+          "oracle_sha256": "da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2",
+          "phase": "artifact",
+          "recipe": "python-stdio-v1",
+          "tree_sha256": "46600eed3c426605a7ce352bfcc4408131995800c0970127ba24c2d4b9487598"
+        },
+        "id": "pair-1-a",
+        "joined_nodes": {},
+        "manifest_sha256": "d7463ad87593102b42b7496ac6618f3b3cc36d97d185e6042c5a22b52708979b",
+        "model": {
+          "capabilities": [
+            "completion",
+            "thinking",
+            "tools"
+          ],
+          "context_length": null,
+          "digest": null,
+          "model": "deepseek-v4.1-flash:1214-cloud",
+          "remote_model": null,
+          "version": "0.23.0"
+        },
+        "schema": 1,
+        "scope": [
+          "main.py"
+        ],
+        "status": "review_required"
+      },
+      "receipt": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "{\"artifact\": {\"diff_sha256\": \"aa1af7420ce9497623a0325f2f7eb1f1d59b10ac7e2283d72585410975f37934\", \"receipt_sha256\": \"729adeef09cf4ae6462de14c2d818121aff2b380c981357ae568f45074fb3fe4\", \"tree_sha256\": \"46600eed3c426605a7ce352bfcc4408131995800c0970127ba24c2d4b9487598\"}, \"cancel_requested\": false, \"detail\": {}, \"events\": [{\"at\": 1798685062.670131, \"detail\": {\"commit\": \"8be6020be7e3d364aa0000feb6b627e8f8b8ba1c\", \"manifest\": \"d7463ad87593102b42b7496ac6618f3b3cc36d97d185e6042c5a22b52708979b\", \"model\": \"deepseek-v4.1-flash:1214-cloud\", \"oracle\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"policy\": 1}, \"kind\": \"created\", \"seq\": 1}, {\"at\": 1798685062.6725392, \"detail\": {\"expires\": 1798685662.6725338}, \"kind\": \"started\", \"seq\": 2}, {\"at\": 1798685062.677448, \"detail\": {\"status\": \"admitted\"}, \"kind\": \"status\", \"seq\": 3}, {\"at\": 1798685062.8199482, \"detail\": {\"phase\": \"baseline\", \"status\": \"verifying\"}, \"kind\": \"status\", \"seq\": 4}, {\"at\": 1798685063.0574503, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482\"}, {\"case\": 1, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482\"}, {\"case\": 2, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482\"}], \"elapsed_ms\": 236, \"green\": false, \"oracle_sha256\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"phase\": \"baseline\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"0225c13ebe8b3e2d0bb5224de818f611a7c2e2f63cef151800c280f812507e84\"}, \"kind\": \"verification\", \"seq\": 5}, {\"at\": 1798685063.0680435, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\"}, \"kind\": \"session_started\", \"seq\": 6}, {\"at\": 1798685063.073182, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\", \"status\": \"running\"}, \"kind\": \"status\", \"seq\": 7}, {\"at\": 1798685063.1030924, \"detail\": {\"capabilities\": [\"completion\", \"thinking\", \"tools\"], \"context_length\": null, \"digest\": null, \"model\": \"deepseek-v4.1-flash:1214-cloud\", \"remote_model\": null, \"version\": \"0.23.0\"}, \"kind\": \"capability\", \"seq\": 8}, {\"at\": 1798685063.1140838, \"detail\": {\"attempt\": 1, \"finish_reason\": \"stop\", \"number\": 1, \"observed_model\": null, \"request_digest\": \"e5a82fecaa7bef3479769db734ec2e9b1157aea7ee1d184b25faa1596471bcfd\", \"usage\": {\"eval_count\": 2, \"prompt_eval_count\": 10}}, \"kind\": \"turn\", \"seq\": 9}, {\"at\": 1798685063.117, \"detail\": {\"call_id\": \"turn-1-call-1\", \"candidate\": \"candidate-0\", \"effect_id\": \"5983f977e8412a7e30dfd7efa91a244c945bf0e13905c4f043e9c4fa5dc7a83f\", \"ordinal\": 0, \"path\": \"main.py\", \"post_digest\": \"c00e15d4e45d76da08f5a685e3a27c476fafa2f2a7e8dc3ae258ae98d8d08426\", \"pre_digest\": \"5c474dab62647b7e61440d1dd7b6f676ee694f14c95a2d0fb4a3b812d4e0befa\", \"state\": \"prepared\"}, \"kind\": \"effect\", \"seq\": 10}, {\"at\": 1798685063.1211767, \"detail\": {\"call_id\": \"turn-1-call-1\", \"candidate\": \"candidate-0\", \"effect_id\": \"5983f977e8412a7e30dfd7efa91a244c945bf0e13905c4f043e9c4fa5dc7a83f\", \"ordinal\": 0, \"path\": \"main.py\", \"post_digest\": \"c00e15d4e45d76da08f5a685e3a27c476fafa2f2a7e8dc3ae258ae98d8d08426\", \"pre_digest\": \"5c474dab62647b7e61440d1dd7b6f676ee694f14c95a2d0fb4a3b812d4e0befa\", \"state\": \"committed\"}, \"kind\": \"effect\", \"seq\": 11}, {\"at\": 1798685063.1231568, \"detail\": {\"attempt\": 1, \"call_id\": \"turn-1-call-1\", \"elapsed_ms\": 6, \"granted\": true, \"ok\": true}, \"kind\": \"tool\", \"seq\": 12}, {\"at\": 1798685063.136838, \"detail\": {\"attempt\": 1, \"finish_reason\": \"stop\", \"number\": 2, \"observed_model\": null, \"request_digest\": \"184ad4bf96ab304f6f29c26cccccecb4b095eb0c436d796ff85528eee73f4553\", \"usage\": {\"eval_count\": 2, \"prompt_eval_count\": 10}}, \"kind\": \"turn\", \"seq\": 13}, {\"at\": 1798685063.1438298, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\", \"turns\": 2, \"usage\": {\"eval_count\": 4, \"prompt_eval_count\": 20}}, \"kind\": \"session_completed\", \"seq\": 14}, {\"at\": 1798685063.1458797, \"detail\": {\"phase\": \"candidate-0\", \"status\": \"verifying\"}, \"kind\": \"status\", \"seq\": 15}, {\"at\": 1798685063.423017, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"aef3b0b262291002630015c1abfff4547de6a84eee10f0d835783f45edd01eb5\"}, {\"case\": 1, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"047b42896698437e32434db67eb2d132703c7077f0288249e2c4d6003e0b11c3\"}, {\"case\": 2, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"256152fff98227c20d7f7b67ff41e0191ba161fc8a0f7d7d32175c1d34c69d25\"}], \"elapsed_ms\": 273, \"green\": true, \"oracle_sha256\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"phase\": \"candidate-0\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"46600eed3c426605a7ce352bfcc4408131995800c0970127ba24c2d4b9487598\"}, \"kind\": \"verification\", \"seq\": 16}, {\"at\": 1798685063.4250822, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"aef3b0b262291002630015c1abfff4547de6a84eee10f0d835783f45edd01eb5\"}, {\"case\": 1, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"047b42896698437e32434db67eb2d132703c7077f0288249e2c4d6003e0b11c3\"}, {\"case\": 2, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"256152fff98227c20d7f7b67ff41e0191ba161fc8a0f7d7d32175c1d34c69d25\"}], \"elapsed_ms\": 273, \"green\": true, \"name\": \"candidate-0\", \"oracle_sha256\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"phase\": \"candidate-0\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"46600eed3c426605a7ce352bfcc4408131995800c0970127ba24c2d4b9487598\"}, \"kind\": \"candidate\", \"seq\": 17}, {\"at\": 1798685063.432907, \"detail\": {\"phase\": \"artifact\", \"status\": \"verifying\"}, \"kind\": \"status\", \"seq\": 18}, {\"at\": 1798685063.6400287, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"aef3b0b262291002630015c1abfff4547de6a84eee10f0d835783f45edd01eb5\"}, {\"case\": 1, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"047b42896698437e32434db67eb2d132703c7077f0288249e2c4d6003e0b11c3\"}, {\"case\": 2, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"256152fff98227c20d7f7b67ff41e0191ba161fc8a0f7d7d32175c1d34c69d25\"}], \"elapsed_ms\": 204, \"green\": true, \"oracle_sha256\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"phase\": \"artifact\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"46600eed3c426605a7ce352bfcc4408131995800c0970127ba24c2d4b9487598\"}, \"kind\": \"verification\", \"seq\": 19}, {\"at\": 1798685063.645209, \"detail\": {\"diff_sha256\": \"aa1af7420ce9497623a0325f2f7eb1f1d59b10ac7e2283d72585410975f37934\", \"receipt_sha256\": \"729adeef09cf4ae6462de14c2d818121aff2b380c981357ae568f45074fb3fe4\", \"tree_sha256\": \"46600eed3c426605a7ce352bfcc4408131995800c0970127ba24c2d4b9487598\"}, \"kind\": \"promotion\", \"seq\": 20}], \"id\": \"pair-1-a\", \"schema\": 1, \"status\": \"review_required\"}\n"
+      },
+      "requests": [
+        {
+          "request": 1,
+          "scripted_usage": {
+            "eval_count": 2,
+            "prompt_eval_count": 10
+          },
+          "tool_results": []
+        },
+        {
+          "request": 2,
+          "scripted_usage": {
+            "eval_count": 2,
+            "prompt_eval_count": 10
+          },
+          "tool_results": [
+            {
+              "call_id": "turn-1-call-1",
+              "effect_id": "5983f977e8412a7e30dfd7efa91a244c945bf0e13905c4f043e9c4fa5dc7a83f",
+              "elapsed_ms": 6,
+              "ok": true,
+              "post_digest": "c00e15d4e45d76da08f5a685e3a27c476fafa2f2a7e8dc3ae258ae98d8d08426",
+              "pre_digest": "5c474dab62647b7e61440d1dd7b6f676ee694f14c95a2d0fb4a3b812d4e0befa",
+              "result": {
+                "bytes": 73,
+                "sha256": "c00e15d4e45d76da08f5a685e3a27c476fafa2f2a7e8dc3ae258ae98d8d08426"
+              }
+            }
+          ]
+        }
+      ],
+      "routes": [
+        "/api/version",
+        "/api/tags",
+        "/api/show",
+        "/api/chat",
+        "/api/chat"
+      ],
+      "run": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "{\"artifact\": {\"diff_sha256\": \"aa1af7420ce9497623a0325f2f7eb1f1d59b10ac7e2283d72585410975f37934\", \"receipt_sha256\": \"729adeef09cf4ae6462de14c2d818121aff2b380c981357ae568f45074fb3fe4\", \"tree_sha256\": \"46600eed3c426605a7ce352bfcc4408131995800c0970127ba24c2d4b9487598\"}, \"cancel_requested\": false, \"detail\": {}, \"id\": \"pair-1-a\", \"schema\": 1, \"status\": \"review_required\"}\n"
+      },
+      "source_clean": true,
+      "status": "review_required",
+      "timing": {
+        "child_peak_rss_bytes": null,
+        "child_system_ms": 365.1,
+        "child_user_ms": 594.737,
+        "wall_ms": 1165.233
+      },
+      "trial": "pair-1-a"
+    },
+    {
+      "expected_status": "review_required",
+      "manifest": {
+        "allow_cloud_source": true,
+        "commit": "8be6020be7e3d364aa0000feb6b627e8f8b8ba1c",
+        "id": "pair-1-b",
+        "mode": "feedback",
+        "objective": "Update main.py to read one line on stdin, strip surrounding whitespace, convert the line to uppercase and print it with the prefix RESURRECTIO and a single separating space. Keep the trailing newline and use no dependencies.",
+        "oracle": {
+          "path": "oracle.json",
+          "sha256": "da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2"
+        },
+        "port": 35971,
+        "read_paths": [
+          "main.py"
+        ],
+        "repository": "repo",
+        "version": 1,
+        "write_paths": [
+          "main.py"
+        ]
+      },
+      "passed": true,
+      "promoted": {
+        "baseline": {
+          "cases": [
+            {
+              "case": 0,
+              "exit": 0,
+              "green": false,
+              "stdout_sha256": "430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482"
+            },
+            {
+              "case": 1,
+              "exit": 0,
+              "green": false,
+              "stdout_sha256": "430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482"
+            },
+            {
+              "case": 2,
+              "exit": 0,
+              "green": false,
+              "stdout_sha256": "430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482"
+            }
+          ],
+          "elapsed_ms": 173,
+          "green": false,
+          "oracle_sha256": "da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2",
+          "phase": "baseline",
+          "recipe": "python-stdio-v1",
+          "tree_sha256": "0225c13ebe8b3e2d0bb5224de818f611a7c2e2f63cef151800c280f812507e84"
+        },
+        "candidate": {
+          "cases": [
+            {
+              "case": 0,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "aef3b0b262291002630015c1abfff4547de6a84eee10f0d835783f45edd01eb5"
+            },
+            {
+              "case": 1,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "047b42896698437e32434db67eb2d132703c7077f0288249e2c4d6003e0b11c3"
+            },
+            {
+              "case": 2,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "256152fff98227c20d7f7b67ff41e0191ba161fc8a0f7d7d32175c1d34c69d25"
+            }
+          ],
+          "elapsed_ms": 207,
+          "green": true,
+          "oracle_sha256": "da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2",
+          "phase": "candidate-0",
+          "recipe": "python-stdio-v1",
+          "tree_sha256": "46600eed3c426605a7ce352bfcc4408131995800c0970127ba24c2d4b9487598"
+        },
+        "changed": [
+          "main.py"
+        ],
+        "commit": "8be6020be7e3d364aa0000feb6b627e8f8b8ba1c",
+        "critique_sha256": null,
+        "diff_sha256": "aa1af7420ce9497623a0325f2f7eb1f1d59b10ac7e2283d72585410975f37934",
+        "files": {
+          "main.py": "c00e15d4e45d76da08f5a685e3a27c476fafa2f2a7e8dc3ae258ae98d8d08426"
+        },
+        "final": {
+          "cases": [
+            {
+              "case": 0,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "aef3b0b262291002630015c1abfff4547de6a84eee10f0d835783f45edd01eb5"
+            },
+            {
+              "case": 1,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "047b42896698437e32434db67eb2d132703c7077f0288249e2c4d6003e0b11c3"
+            },
+            {
+              "case": 2,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "256152fff98227c20d7f7b67ff41e0191ba161fc8a0f7d7d32175c1d34c69d25"
+            }
+          ],
+          "elapsed_ms": 284,
+          "green": true,
+          "oracle_sha256": "da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2",
+          "phase": "artifact",
+          "recipe": "python-stdio-v1",
+          "tree_sha256": "46600eed3c426605a7ce352bfcc4408131995800c0970127ba24c2d4b9487598"
+        },
+        "id": "pair-1-b",
+        "joined_nodes": {},
+        "manifest_sha256": "9ac03606f4ae9a3afef91b2454220a6cb2e41984ecacfc2f321046ba47b3d29b",
+        "model": {
+          "capabilities": [
+            "completion",
+            "thinking",
+            "tools"
+          ],
+          "context_length": null,
+          "digest": null,
+          "model": "deepseek-v4.1-flash:1214-cloud",
+          "remote_model": null,
+          "version": "0.23.0"
+        },
+        "schema": 1,
+        "scope": [
+          "main.py"
+        ],
+        "status": "review_required"
+      },
+      "receipt": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "{\"artifact\": {\"diff_sha256\": \"aa1af7420ce9497623a0325f2f7eb1f1d59b10ac7e2283d72585410975f37934\", \"receipt_sha256\": \"a49dd7dc773994bb037a444296abaf1aea4709b18663841a41fc3b742d4db5a1\", \"tree_sha256\": \"46600eed3c426605a7ce352bfcc4408131995800c0970127ba24c2d4b9487598\"}, \"cancel_requested\": false, \"detail\": {}, \"events\": [{\"at\": 1798685064.272615, \"detail\": {\"commit\": \"8be6020be7e3d364aa0000feb6b627e8f8b8ba1c\", \"manifest\": \"9ac03606f4ae9a3afef91b2454220a6cb2e41984ecacfc2f321046ba47b3d29b\", \"model\": \"deepseek-v4.1-flash:1214-cloud\", \"oracle\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"policy\": 1}, \"kind\": \"created\", \"seq\": 1}, {\"at\": 1798685064.2744834, \"detail\": {\"expires\": 1798685664.2744792}, \"kind\": \"started\", \"seq\": 2}, {\"at\": 1798685064.2776515, \"detail\": {\"status\": \"admitted\"}, \"kind\": \"status\", \"seq\": 3}, {\"at\": 1798685064.35158, \"detail\": {\"phase\": \"baseline\", \"status\": \"verifying\"}, \"kind\": \"status\", \"seq\": 4}, {\"at\": 1798685064.5267196, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482\"}, {\"case\": 1, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482\"}, {\"case\": 2, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482\"}], \"elapsed_ms\": 173, \"green\": false, \"oracle_sha256\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"phase\": \"baseline\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"0225c13ebe8b3e2d0bb5224de818f611a7c2e2f63cef151800c280f812507e84\"}, \"kind\": \"verification\", \"seq\": 5}, {\"at\": 1798685064.5318623, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\"}, \"kind\": \"session_started\", \"seq\": 6}, {\"at\": 1798685064.5339496, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\", \"status\": \"running\"}, \"kind\": \"status\", \"seq\": 7}, {\"at\": 1798685064.5565062, \"detail\": {\"capabilities\": [\"completion\", \"thinking\", \"tools\"], \"context_length\": null, \"digest\": null, \"model\": \"deepseek-v4.1-flash:1214-cloud\", \"remote_model\": null, \"version\": \"0.23.0\"}, \"kind\": \"capability\", \"seq\": 8}, {\"at\": 1798685064.563567, \"detail\": {\"attempt\": 1, \"finish_reason\": \"stop\", \"number\": 1, \"observed_model\": null, \"request_digest\": \"e5a82fecaa7bef3479769db734ec2e9b1157aea7ee1d184b25faa1596471bcfd\", \"usage\": {\"eval_count\": 2, \"prompt_eval_count\": 10}}, \"kind\": \"turn\", \"seq\": 9}, {\"at\": 1798685064.5655463, \"detail\": {\"call_id\": \"turn-1-call-1\", \"candidate\": \"candidate-0\", \"effect_id\": \"5983f977e8412a7e30dfd7efa91a244c945bf0e13905c4f043e9c4fa5dc7a83f\", \"ordinal\": 0, \"path\": \"main.py\", \"post_digest\": \"c00e15d4e45d76da08f5a685e3a27c476fafa2f2a7e8dc3ae258ae98d8d08426\", \"pre_digest\": \"5c474dab62647b7e61440d1dd7b6f676ee694f14c95a2d0fb4a3b812d4e0befa\", \"state\": \"prepared\"}, \"kind\": \"effect\", \"seq\": 10}, {\"at\": 1798685064.5684116, \"detail\": {\"call_id\": \"turn-1-call-1\", \"candidate\": \"candidate-0\", \"effect_id\": \"5983f977e8412a7e30dfd7efa91a244c945bf0e13905c4f043e9c4fa5dc7a83f\", \"ordinal\": 0, \"path\": \"main.py\", \"post_digest\": \"c00e15d4e45d76da08f5a685e3a27c476fafa2f2a7e8dc3ae258ae98d8d08426\", \"pre_digest\": \"5c474dab62647b7e61440d1dd7b6f676ee694f14c95a2d0fb4a3b812d4e0befa\", \"state\": \"committed\"}, \"kind\": \"effect\", \"seq\": 11}, {\"at\": 1798685064.5702167, \"detail\": {\"attempt\": 1, \"call_id\": \"turn-1-call-1\", \"elapsed_ms\": 4, \"granted\": true, \"ok\": true}, \"kind\": \"tool\", \"seq\": 12}, {\"at\": 1798685064.5761979, \"detail\": {\"attempt\": 1, \"finish_reason\": \"stop\", \"number\": 2, \"observed_model\": null, \"request_digest\": \"8f9410040ff37d06418d6de62b15f5d4cf121913bec4e9258af89236f6d0b113\", \"usage\": {\"eval_count\": 2, \"prompt_eval_count\": 10}}, \"kind\": \"turn\", \"seq\": 13}, {\"at\": 1798685064.5780005, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\", \"turns\": 2, \"usage\": {\"eval_count\": 4, \"prompt_eval_count\": 20}}, \"kind\": \"session_completed\", \"seq\": 14}, {\"at\": 1798685064.594243, \"detail\": {\"phase\": \"candidate-0\", \"status\": \"verifying\"}, \"kind\": \"status\", \"seq\": 15}, {\"at\": 1798685064.8040798, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"aef3b0b262291002630015c1abfff4547de6a84eee10f0d835783f45edd01eb5\"}, {\"case\": 1, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"047b42896698437e32434db67eb2d132703c7077f0288249e2c4d6003e0b11c3\"}, {\"case\": 2, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"256152fff98227c20d7f7b67ff41e0191ba161fc8a0f7d7d32175c1d34c69d25\"}], \"elapsed_ms\": 207, \"green\": true, \"oracle_sha256\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"phase\": \"candidate-0\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"46600eed3c426605a7ce352bfcc4408131995800c0970127ba24c2d4b9487598\"}, \"kind\": \"verification\", \"seq\": 16}, {\"at\": 1798685064.8060262, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"aef3b0b262291002630015c1abfff4547de6a84eee10f0d835783f45edd01eb5\"}, {\"case\": 1, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"047b42896698437e32434db67eb2d132703c7077f0288249e2c4d6003e0b11c3\"}, {\"case\": 2, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"256152fff98227c20d7f7b67ff41e0191ba161fc8a0f7d7d32175c1d34c69d25\"}], \"elapsed_ms\": 207, \"green\": true, \"name\": \"candidate-0\", \"oracle_sha256\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"phase\": \"candidate-0\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"46600eed3c426605a7ce352bfcc4408131995800c0970127ba24c2d4b9487598\"}, \"kind\": \"candidate\", \"seq\": 17}, {\"at\": 1798685064.8164783, \"detail\": {\"phase\": \"artifact\", \"status\": \"verifying\"}, \"kind\": \"status\", \"seq\": 18}, {\"at\": 1798685065.1023932, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"aef3b0b262291002630015c1abfff4547de6a84eee10f0d835783f45edd01eb5\"}, {\"case\": 1, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"047b42896698437e32434db67eb2d132703c7077f0288249e2c4d6003e0b11c3\"}, {\"case\": 2, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"256152fff98227c20d7f7b67ff41e0191ba161fc8a0f7d7d32175c1d34c69d25\"}], \"elapsed_ms\": 284, \"green\": true, \"oracle_sha256\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"phase\": \"artifact\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"46600eed3c426605a7ce352bfcc4408131995800c0970127ba24c2d4b9487598\"}, \"kind\": \"verification\", \"seq\": 19}, {\"at\": 1798685065.110136, \"detail\": {\"diff_sha256\": \"aa1af7420ce9497623a0325f2f7eb1f1d59b10ac7e2283d72585410975f37934\", \"receipt_sha256\": \"a49dd7dc773994bb037a444296abaf1aea4709b18663841a41fc3b742d4db5a1\", \"tree_sha256\": \"46600eed3c426605a7ce352bfcc4408131995800c0970127ba24c2d4b9487598\"}, \"kind\": \"promotion\", \"seq\": 20}], \"id\": \"pair-1-b\", \"schema\": 1, \"status\": \"review_required\"}\n"
+      },
+      "requests": [
+        {
+          "request": 1,
+          "scripted_usage": {
+            "eval_count": 2,
+            "prompt_eval_count": 10
+          },
+          "tool_results": []
+        },
+        {
+          "request": 2,
+          "scripted_usage": {
+            "eval_count": 2,
+            "prompt_eval_count": 10
+          },
+          "tool_results": [
+            {
+              "call_id": "turn-1-call-1",
+              "effect_id": "5983f977e8412a7e30dfd7efa91a244c945bf0e13905c4f043e9c4fa5dc7a83f",
+              "elapsed_ms": 4,
+              "ok": true,
+              "post_digest": "c00e15d4e45d76da08f5a685e3a27c476fafa2f2a7e8dc3ae258ae98d8d08426",
+              "pre_digest": "5c474dab62647b7e61440d1dd7b6f676ee694f14c95a2d0fb4a3b812d4e0befa",
+              "result": {
+                "bytes": 73,
+                "sha256": "c00e15d4e45d76da08f5a685e3a27c476fafa2f2a7e8dc3ae258ae98d8d08426"
+              }
+            }
+          ]
+        }
+      ],
+      "routes": [
+        "/api/version",
+        "/api/tags",
+        "/api/show",
+        "/api/chat",
+        "/api/chat"
+      ],
+      "run": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "{\"artifact\": {\"diff_sha256\": \"aa1af7420ce9497623a0325f2f7eb1f1d59b10ac7e2283d72585410975f37934\", \"receipt_sha256\": \"a49dd7dc773994bb037a444296abaf1aea4709b18663841a41fc3b742d4db5a1\", \"tree_sha256\": \"46600eed3c426605a7ce352bfcc4408131995800c0970127ba24c2d4b9487598\"}, \"cancel_requested\": false, \"detail\": {}, \"id\": \"pair-1-b\", \"schema\": 1, \"status\": \"review_required\"}\n"
+      },
+      "source_clean": true,
+      "status": "review_required",
+      "timing": {
+        "child_peak_rss_bytes": null,
+        "child_system_ms": 265.061,
+        "child_user_ms": 538.936,
+        "wall_ms": 983.713
+      },
+      "trial": "pair-1-b"
+    },
+    {
+      "expected_status": "review_required",
+      "manifest": {
+        "allow_cloud_source": true,
+        "commit": "0fe8a1fdf7b1714b64cb7be3d09acd305cdfd444",
+        "id": "pair-2-b",
+        "mode": "feedback",
+        "objective": "Fix inventory.py to calculate a line total as quantity multiplied by unit price in cents. Keep the existing CLI and support zero and negative quantities for returns.",
+        "oracle": {
+          "path": "oracle.json",
+          "sha256": "96b5c0d3be9369b4a0fb3c3704bdbee9492b329cd73fe017b3cef6c638c8ca84"
+        },
+        "port": 42495,
+        "read_paths": [
+          "inventory.py",
+          "main.py"
+        ],
+        "repository": "repo",
+        "version": 1,
+        "write_paths": [
+          "inventory.py"
+        ]
+      },
+      "passed": true,
+      "promoted": {
+        "baseline": {
+          "cases": [
+            {
+              "case": 0,
+              "exit": 0,
+              "green": false,
+              "stdout_sha256": "97b912eb4a61df5f806ca6239dde3e1a4f51ad20aced1642cbb83dc510a5fa6b"
+            },
+            {
+              "case": 1,
+              "exit": 0,
+              "green": false,
+              "stdout_sha256": "dcd29fcba35ffc953808262baffb971b9ceae5b1d54958c95bee9f8845e8434c"
+            },
+            {
+              "case": 2,
+              "exit": 0,
+              "green": false,
+              "stdout_sha256": "8f8eea956d0ea50d6442fdab213326f75bb6f584268b0795ad452faa85db5f9d"
+            }
+          ],
+          "elapsed_ms": 308,
+          "green": false,
+          "oracle_sha256": "96b5c0d3be9369b4a0fb3c3704bdbee9492b329cd73fe017b3cef6c638c8ca84",
+          "phase": "baseline",
+          "recipe": "python-stdio-v1",
+          "tree_sha256": "38de8804e12f5986ae01a549659ff21c928d58b16c33b3af1fa8f0ce022e4d1f"
+        },
+        "candidate": {
+          "cases": [
+            {
+              "case": 0,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "1525321b2d02cd10e92bc697adc6bc64a8aab7abb9d97d7e9ea2ea9674d4636d"
+            },
+            {
+              "case": 1,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+            },
+            {
+              "case": 2,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "47ca096dd52a66d3a3716b15da475b330eb8bfb93261b4bc597d95da4c1712d0"
+            }
+          ],
+          "elapsed_ms": 211,
+          "green": true,
+          "oracle_sha256": "96b5c0d3be9369b4a0fb3c3704bdbee9492b329cd73fe017b3cef6c638c8ca84",
+          "phase": "candidate-0",
+          "recipe": "python-stdio-v1",
+          "tree_sha256": "62bc569aa92a50221e26e23a540d202d39d5fe0ac69c885e49f5bdc75f1d5a07"
+        },
+        "changed": [
+          "inventory.py"
+        ],
+        "commit": "0fe8a1fdf7b1714b64cb7be3d09acd305cdfd444",
+        "critique_sha256": null,
+        "diff_sha256": "6cd8ded85ea1131d2765948dd10cf77db0b4dec2482b957ac0075f11124ead91",
+        "files": {
+          "inventory.py": "aa4c315e3f18cb77eaa387197b36d789000d371054be508ada63565547fee207",
+          "main.py": "37c7975657b76eae90f83991d070c729de0f8ef5171b08d1a5d19e8ca53c7cf2"
+        },
+        "final": {
+          "cases": [
+            {
+              "case": 0,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "1525321b2d02cd10e92bc697adc6bc64a8aab7abb9d97d7e9ea2ea9674d4636d"
+            },
+            {
+              "case": 1,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+            },
+            {
+              "case": 2,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "47ca096dd52a66d3a3716b15da475b330eb8bfb93261b4bc597d95da4c1712d0"
+            }
+          ],
+          "elapsed_ms": 159,
+          "green": true,
+          "oracle_sha256": "96b5c0d3be9369b4a0fb3c3704bdbee9492b329cd73fe017b3cef6c638c8ca84",
+          "phase": "artifact",
+          "recipe": "python-stdio-v1",
+          "tree_sha256": "62bc569aa92a50221e26e23a540d202d39d5fe0ac69c885e49f5bdc75f1d5a07"
+        },
+        "id": "pair-2-b",
+        "joined_nodes": {},
+        "manifest_sha256": "ad9a87fcf75eefeea783b9431007a0fc712f9419720cc232dd225fb1c90578a6",
+        "model": {
+          "capabilities": [
+            "completion",
+            "thinking",
+            "tools"
+          ],
+          "context_length": null,
+          "digest": null,
+          "model": "deepseek-v4.1-flash:1214-cloud",
+          "remote_model": null,
+          "version": "0.23.0"
+        },
+        "schema": 1,
+        "scope": [
+          "inventory.py",
+          "main.py"
+        ],
+        "status": "review_required"
+      },
+      "receipt": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "{\"artifact\": {\"diff_sha256\": \"6cd8ded85ea1131d2765948dd10cf77db0b4dec2482b957ac0075f11124ead91\", \"receipt_sha256\": \"8a8b3cf72cd2b9d2e05942a1030457a504d258c3d1dd28505aedf64d1081f043\", \"tree_sha256\": \"62bc569aa92a50221e26e23a540d202d39d5fe0ac69c885e49f5bdc75f1d5a07\"}, \"cancel_requested\": false, \"detail\": {}, \"events\": [{\"at\": 1798685065.8042061, \"detail\": {\"commit\": \"0fe8a1fdf7b1714b64cb7be3d09acd305cdfd444\", \"manifest\": \"ad9a87fcf75eefeea783b9431007a0fc712f9419720cc232dd225fb1c90578a6\", \"model\": \"deepseek-v4.1-flash:1214-cloud\", \"oracle\": \"96b5c0d3be9369b4a0fb3c3704bdbee9492b329cd73fe017b3cef6c638c8ca84\", \"policy\": 1}, \"kind\": \"created\", \"seq\": 1}, {\"at\": 1798685065.8066444, \"detail\": {\"expires\": 1798685665.80664}, \"kind\": \"started\", \"seq\": 2}, {\"at\": 1798685065.81235, \"detail\": {\"status\": \"admitted\"}, \"kind\": \"status\", \"seq\": 3}, {\"at\": 1798685066.0388465, \"detail\": {\"phase\": \"baseline\", \"status\": \"verifying\"}, \"kind\": \"status\", \"seq\": 4}, {\"at\": 1798685066.351378, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"97b912eb4a61df5f806ca6239dde3e1a4f51ad20aced1642cbb83dc510a5fa6b\"}, {\"case\": 1, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"dcd29fcba35ffc953808262baffb971b9ceae5b1d54958c95bee9f8845e8434c\"}, {\"case\": 2, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"8f8eea956d0ea50d6442fdab213326f75bb6f584268b0795ad452faa85db5f9d\"}], \"elapsed_ms\": 308, \"green\": false, \"oracle_sha256\": \"96b5c0d3be9369b4a0fb3c3704bdbee9492b329cd73fe017b3cef6c638c8ca84\", \"phase\": \"baseline\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"38de8804e12f5986ae01a549659ff21c928d58b16c33b3af1fa8f0ce022e4d1f\"}, \"kind\": \"verification\", \"seq\": 5}, {\"at\": 1798685066.3669162, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\"}, \"kind\": \"session_started\", \"seq\": 6}, {\"at\": 1798685066.3751104, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\", \"status\": \"running\"}, \"kind\": \"status\", \"seq\": 7}, {\"at\": 1798685066.4085073, \"detail\": {\"capabilities\": [\"completion\", \"thinking\", \"tools\"], \"context_length\": null, \"digest\": null, \"model\": \"deepseek-v4.1-flash:1214-cloud\", \"remote_model\": null, \"version\": \"0.23.0\"}, \"kind\": \"capability\", \"seq\": 8}, {\"at\": 1798685066.4296522, \"detail\": {\"attempt\": 1, \"finish_reason\": \"stop\", \"number\": 1, \"observed_model\": null, \"request_digest\": \"4f76c57c249edcee15e5d70fca615457c8e481be86d4ed381399baabdce38806\", \"usage\": {\"eval_count\": 2, \"prompt_eval_count\": 10}}, \"kind\": \"turn\", \"seq\": 9}, {\"at\": 1798685066.4354599, \"detail\": {\"call_id\": \"turn-1-call-1\", \"candidate\": \"candidate-0\", \"effect_id\": \"5983f977e8412a7e30dfd7efa91a244c945bf0e13905c4f043e9c4fa5dc7a83f\", \"ordinal\": 0, \"path\": \"inventory.py\", \"post_digest\": \"aa4c315e3f18cb77eaa387197b36d789000d371054be508ada63565547fee207\", \"pre_digest\": \"e0921f92c7185f508ee256f6151141e7f906201542420f4d58ba333386ba5b7f\", \"state\": \"prepared\"}, \"kind\": \"effect\", \"seq\": 10}, {\"at\": 1798685066.4402394, \"detail\": {\"call_id\": \"turn-1-call-1\", \"candidate\": \"candidate-0\", \"effect_id\": \"5983f977e8412a7e30dfd7efa91a244c945bf0e13905c4f043e9c4fa5dc7a83f\", \"ordinal\": 0, \"path\": \"inventory.py\", \"post_digest\": \"aa4c315e3f18cb77eaa387197b36d789000d371054be508ada63565547fee207\", \"pre_digest\": \"e0921f92c7185f508ee256f6151141e7f906201542420f4d58ba333386ba5b7f\", \"state\": \"committed\"}, \"kind\": \"effect\", \"seq\": 11}, {\"at\": 1798685066.443108, \"detail\": {\"attempt\": 1, \"call_id\": \"turn-1-call-1\", \"elapsed_ms\": 8, \"granted\": true, \"ok\": true}, \"kind\": \"tool\", \"seq\": 12}, {\"at\": 1798685066.4535728, \"detail\": {\"attempt\": 1, \"finish_reason\": \"stop\", \"number\": 2, \"observed_model\": null, \"request_digest\": \"61ac8a8d1f2e2ff3fb13d20c85e9d58c2869e99689ddc48bf7ee48eaf60f4b16\", \"usage\": {\"eval_count\": 2, \"prompt_eval_count\": 10}}, \"kind\": \"turn\", \"seq\": 13}, {\"at\": 1798685066.4557276, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\", \"turns\": 2, \"usage\": {\"eval_count\": 4, \"prompt_eval_count\": 20}}, \"kind\": \"session_completed\", \"seq\": 14}, {\"at\": 1798685066.4595022, \"detail\": {\"phase\": \"candidate-0\", \"status\": \"verifying\"}, \"kind\": \"status\", \"seq\": 15}, {\"at\": 1798685066.6780634, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"1525321b2d02cd10e92bc697adc6bc64a8aab7abb9d97d7e9ea2ea9674d4636d\"}, {\"case\": 1, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa\"}, {\"case\": 2, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"47ca096dd52a66d3a3716b15da475b330eb8bfb93261b4bc597d95da4c1712d0\"}], \"elapsed_ms\": 211, \"green\": true, \"oracle_sha256\": \"96b5c0d3be9369b4a0fb3c3704bdbee9492b329cd73fe017b3cef6c638c8ca84\", \"phase\": \"candidate-0\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"62bc569aa92a50221e26e23a540d202d39d5fe0ac69c885e49f5bdc75f1d5a07\"}, \"kind\": \"verification\", \"seq\": 16}, {\"at\": 1798685066.6824858, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"1525321b2d02cd10e92bc697adc6bc64a8aab7abb9d97d7e9ea2ea9674d4636d\"}, {\"case\": 1, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa\"}, {\"case\": 2, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"47ca096dd52a66d3a3716b15da475b330eb8bfb93261b4bc597d95da4c1712d0\"}], \"elapsed_ms\": 211, \"green\": true, \"name\": \"candidate-0\", \"oracle_sha256\": \"96b5c0d3be9369b4a0fb3c3704bdbee9492b329cd73fe017b3cef6c638c8ca84\", \"phase\": \"candidate-0\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"62bc569aa92a50221e26e23a540d202d39d5fe0ac69c885e49f5bdc75f1d5a07\"}, \"kind\": \"candidate\", \"seq\": 17}, {\"at\": 1798685066.6913226, \"detail\": {\"phase\": \"artifact\", \"status\": \"verifying\"}, \"kind\": \"status\", \"seq\": 18}, {\"at\": 1798685066.853167, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"1525321b2d02cd10e92bc697adc6bc64a8aab7abb9d97d7e9ea2ea9674d4636d\"}, {\"case\": 1, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa\"}, {\"case\": 2, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"47ca096dd52a66d3a3716b15da475b330eb8bfb93261b4bc597d95da4c1712d0\"}], \"elapsed_ms\": 159, \"green\": true, \"oracle_sha256\": \"96b5c0d3be9369b4a0fb3c3704bdbee9492b329cd73fe017b3cef6c638c8ca84\", \"phase\": \"artifact\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"62bc569aa92a50221e26e23a540d202d39d5fe0ac69c885e49f5bdc75f1d5a07\"}, \"kind\": \"verification\", \"seq\": 19}, {\"at\": 1798685066.8621705, \"detail\": {\"diff_sha256\": \"6cd8ded85ea1131d2765948dd10cf77db0b4dec2482b957ac0075f11124ead91\", \"receipt_sha256\": \"8a8b3cf72cd2b9d2e05942a1030457a504d258c3d1dd28505aedf64d1081f043\", \"tree_sha256\": \"62bc569aa92a50221e26e23a540d202d39d5fe0ac69c885e49f5bdc75f1d5a07\"}, \"kind\": \"promotion\", \"seq\": 20}], \"id\": \"pair-2-b\", \"schema\": 1, \"status\": \"review_required\"}\n"
+      },
+      "requests": [
+        {
+          "request": 1,
+          "scripted_usage": {
+            "eval_count": 2,
+            "prompt_eval_count": 10
+          },
+          "tool_results": []
+        },
+        {
+          "request": 2,
+          "scripted_usage": {
+            "eval_count": 2,
+            "prompt_eval_count": 10
+          },
+          "tool_results": [
+            {
+              "call_id": "turn-1-call-1",
+              "effect_id": "5983f977e8412a7e30dfd7efa91a244c945bf0e13905c4f043e9c4fa5dc7a83f",
+              "elapsed_ms": 8,
+              "ok": true,
+              "post_digest": "aa4c315e3f18cb77eaa387197b36d789000d371054be508ada63565547fee207",
+              "pre_digest": "e0921f92c7185f508ee256f6151141e7f906201542420f4d58ba333386ba5b7f",
+              "result": {
+                "bytes": 68,
+                "sha256": "aa4c315e3f18cb77eaa387197b36d789000d371054be508ada63565547fee207"
+              }
+            }
+          ]
+        }
+      ],
+      "routes": [
+        "/api/version",
+        "/api/tags",
+        "/api/show",
+        "/api/chat",
+        "/api/chat"
+      ],
+      "run": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "{\"artifact\": {\"diff_sha256\": \"6cd8ded85ea1131d2765948dd10cf77db0b4dec2482b957ac0075f11124ead91\", \"receipt_sha256\": \"8a8b3cf72cd2b9d2e05942a1030457a504d258c3d1dd28505aedf64d1081f043\", \"tree_sha256\": \"62bc569aa92a50221e26e23a540d202d39d5fe0ac69c885e49f5bdc75f1d5a07\"}, \"cancel_requested\": false, \"detail\": {}, \"id\": \"pair-2-b\", \"schema\": 1, \"status\": \"review_required\"}\n"
+      },
+      "source_clean": true,
+      "status": "review_required",
+      "timing": {
+        "child_peak_rss_bytes": null,
+        "child_system_ms": 297.487,
+        "child_user_ms": 776.955,
+        "wall_ms": 1277.535
+      },
+      "trial": "pair-2-b"
+    },
+    {
+      "expected_status": "review_required",
+      "manifest": {
+        "allow_cloud_source": true,
+        "commit": "0fe8a1fdf7b1714b64cb7be3d09acd305cdfd444",
+        "id": "pair-2-a",
+        "mode": "direct",
+        "objective": "Fix inventory.py to calculate a line total as quantity multiplied by unit price in cents. Keep the existing CLI and support zero and negative quantities for returns.",
+        "oracle": {
+          "path": "oracle.json",
+          "sha256": "96b5c0d3be9369b4a0fb3c3704bdbee9492b329cd73fe017b3cef6c638c8ca84"
+        },
+        "port": 38389,
+        "read_paths": [
+          "inventory.py",
+          "main.py"
+        ],
+        "repository": "repo",
+        "version": 1,
+        "write_paths": [
+          "inventory.py"
+        ]
+      },
+      "passed": true,
+      "promoted": {
+        "baseline": {
+          "cases": [
+            {
+              "case": 0,
+              "exit": 0,
+              "green": false,
+              "stdout_sha256": "97b912eb4a61df5f806ca6239dde3e1a4f51ad20aced1642cbb83dc510a5fa6b"
+            },
+            {
+              "case": 1,
+              "exit": 0,
+              "green": false,
+              "stdout_sha256": "dcd29fcba35ffc953808262baffb971b9ceae5b1d54958c95bee9f8845e8434c"
+            },
+            {
+              "case": 2,
+              "exit": 0,
+              "green": false,
+              "stdout_sha256": "8f8eea956d0ea50d6442fdab213326f75bb6f584268b0795ad452faa85db5f9d"
+            }
+          ],
+          "elapsed_ms": 208,
+          "green": false,
+          "oracle_sha256": "96b5c0d3be9369b4a0fb3c3704bdbee9492b329cd73fe017b3cef6c638c8ca84",
+          "phase": "baseline",
+          "recipe": "python-stdio-v1",
+          "tree_sha256": "38de8804e12f5986ae01a549659ff21c928d58b16c33b3af1fa8f0ce022e4d1f"
+        },
+        "candidate": {
+          "cases": [
+            {
+              "case": 0,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "1525321b2d02cd10e92bc697adc6bc64a8aab7abb9d97d7e9ea2ea9674d4636d"
+            },
+            {
+              "case": 1,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+            },
+            {
+              "case": 2,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "47ca096dd52a66d3a3716b15da475b330eb8bfb93261b4bc597d95da4c1712d0"
+            }
+          ],
+          "elapsed_ms": 207,
+          "green": true,
+          "oracle_sha256": "96b5c0d3be9369b4a0fb3c3704bdbee9492b329cd73fe017b3cef6c638c8ca84",
+          "phase": "candidate-0",
+          "recipe": "python-stdio-v1",
+          "tree_sha256": "62bc569aa92a50221e26e23a540d202d39d5fe0ac69c885e49f5bdc75f1d5a07"
+        },
+        "changed": [
+          "inventory.py"
+        ],
+        "commit": "0fe8a1fdf7b1714b64cb7be3d09acd305cdfd444",
+        "critique_sha256": null,
+        "diff_sha256": "6cd8ded85ea1131d2765948dd10cf77db0b4dec2482b957ac0075f11124ead91",
+        "files": {
+          "inventory.py": "aa4c315e3f18cb77eaa387197b36d789000d371054be508ada63565547fee207",
+          "main.py": "37c7975657b76eae90f83991d070c729de0f8ef5171b08d1a5d19e8ca53c7cf2"
+        },
+        "final": {
+          "cases": [
+            {
+              "case": 0,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "1525321b2d02cd10e92bc697adc6bc64a8aab7abb9d97d7e9ea2ea9674d4636d"
+            },
+            {
+              "case": 1,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa"
+            },
+            {
+              "case": 2,
+              "exit": 0,
+              "green": true,
+              "stdout_sha256": "47ca096dd52a66d3a3716b15da475b330eb8bfb93261b4bc597d95da4c1712d0"
+            }
+          ],
+          "elapsed_ms": 235,
+          "green": true,
+          "oracle_sha256": "96b5c0d3be9369b4a0fb3c3704bdbee9492b329cd73fe017b3cef6c638c8ca84",
+          "phase": "artifact",
+          "recipe": "python-stdio-v1",
+          "tree_sha256": "62bc569aa92a50221e26e23a540d202d39d5fe0ac69c885e49f5bdc75f1d5a07"
+        },
+        "id": "pair-2-a",
+        "joined_nodes": {},
+        "manifest_sha256": "180111f728acabcd9325dfcd2e19c680d32b55f07ca41c3544ebe105de2128d8",
+        "model": {
+          "capabilities": [
+            "completion",
+            "thinking",
+            "tools"
+          ],
+          "context_length": null,
+          "digest": null,
+          "model": "deepseek-v4.1-flash:1214-cloud",
+          "remote_model": null,
+          "version": "0.23.0"
+        },
+        "schema": 1,
+        "scope": [
+          "inventory.py",
+          "main.py"
+        ],
+        "status": "review_required"
+      },
+      "receipt": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "{\"artifact\": {\"diff_sha256\": \"6cd8ded85ea1131d2765948dd10cf77db0b4dec2482b957ac0075f11124ead91\", \"receipt_sha256\": \"ca0581402ab803ece4e359d14e6a7df4cc622d26a1a47263e3054e306c1203fb\", \"tree_sha256\": \"62bc569aa92a50221e26e23a540d202d39d5fe0ac69c885e49f5bdc75f1d5a07\"}, \"cancel_requested\": false, \"detail\": {}, \"events\": [{\"at\": 1798685067.60816, \"detail\": {\"commit\": \"0fe8a1fdf7b1714b64cb7be3d09acd305cdfd444\", \"manifest\": \"180111f728acabcd9325dfcd2e19c680d32b55f07ca41c3544ebe105de2128d8\", \"model\": \"deepseek-v4.1-flash:1214-cloud\", \"oracle\": \"96b5c0d3be9369b4a0fb3c3704bdbee9492b329cd73fe017b3cef6c638c8ca84\", \"policy\": 1}, \"kind\": \"created\", \"seq\": 1}, {\"at\": 1798685067.6098917, \"detail\": {\"expires\": 1798685667.6098871}, \"kind\": \"started\", \"seq\": 2}, {\"at\": 1798685067.616508, \"detail\": {\"status\": \"admitted\"}, \"kind\": \"status\", \"seq\": 3}, {\"at\": 1798685067.7262218, \"detail\": {\"phase\": \"baseline\", \"status\": \"verifying\"}, \"kind\": \"status\", \"seq\": 4}, {\"at\": 1798685067.9399, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"97b912eb4a61df5f806ca6239dde3e1a4f51ad20aced1642cbb83dc510a5fa6b\"}, {\"case\": 1, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"dcd29fcba35ffc953808262baffb971b9ceae5b1d54958c95bee9f8845e8434c\"}, {\"case\": 2, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"8f8eea956d0ea50d6442fdab213326f75bb6f584268b0795ad452faa85db5f9d\"}], \"elapsed_ms\": 208, \"green\": false, \"oracle_sha256\": \"96b5c0d3be9369b4a0fb3c3704bdbee9492b329cd73fe017b3cef6c638c8ca84\", \"phase\": \"baseline\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"38de8804e12f5986ae01a549659ff21c928d58b16c33b3af1fa8f0ce022e4d1f\"}, \"kind\": \"verification\", \"seq\": 5}, {\"at\": 1798685067.9480069, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\"}, \"kind\": \"session_started\", \"seq\": 6}, {\"at\": 1798685067.9501946, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\", \"status\": \"running\"}, \"kind\": \"status\", \"seq\": 7}, {\"at\": 1798685067.9743702, \"detail\": {\"capabilities\": [\"completion\", \"thinking\", \"tools\"], \"context_length\": null, \"digest\": null, \"model\": \"deepseek-v4.1-flash:1214-cloud\", \"remote_model\": null, \"version\": \"0.23.0\"}, \"kind\": \"capability\", \"seq\": 8}, {\"at\": 1798685067.982782, \"detail\": {\"attempt\": 1, \"finish_reason\": \"stop\", \"number\": 1, \"observed_model\": null, \"request_digest\": \"4f76c57c249edcee15e5d70fca615457c8e481be86d4ed381399baabdce38806\", \"usage\": {\"eval_count\": 2, \"prompt_eval_count\": 10}}, \"kind\": \"turn\", \"seq\": 9}, {\"at\": 1798685067.9848728, \"detail\": {\"call_id\": \"turn-1-call-1\", \"candidate\": \"candidate-0\", \"effect_id\": \"5983f977e8412a7e30dfd7efa91a244c945bf0e13905c4f043e9c4fa5dc7a83f\", \"ordinal\": 0, \"path\": \"inventory.py\", \"post_digest\": \"aa4c315e3f18cb77eaa387197b36d789000d371054be508ada63565547fee207\", \"pre_digest\": \"e0921f92c7185f508ee256f6151141e7f906201542420f4d58ba333386ba5b7f\", \"state\": \"prepared\"}, \"kind\": \"effect\", \"seq\": 10}, {\"at\": 1798685067.9906893, \"detail\": {\"call_id\": \"turn-1-call-1\", \"candidate\": \"candidate-0\", \"effect_id\": \"5983f977e8412a7e30dfd7efa91a244c945bf0e13905c4f043e9c4fa5dc7a83f\", \"ordinal\": 0, \"path\": \"inventory.py\", \"post_digest\": \"aa4c315e3f18cb77eaa387197b36d789000d371054be508ada63565547fee207\", \"pre_digest\": \"e0921f92c7185f508ee256f6151141e7f906201542420f4d58ba333386ba5b7f\", \"state\": \"committed\"}, \"kind\": \"effect\", \"seq\": 11}, {\"at\": 1798685067.9932969, \"detail\": {\"attempt\": 1, \"call_id\": \"turn-1-call-1\", \"elapsed_ms\": 8, \"granted\": true, \"ok\": true}, \"kind\": \"tool\", \"seq\": 12}, {\"at\": 1798685068.0016656, \"detail\": {\"attempt\": 1, \"finish_reason\": \"stop\", \"number\": 2, \"observed_model\": null, \"request_digest\": \"61ac8a8d1f2e2ff3fb13d20c85e9d58c2869e99689ddc48bf7ee48eaf60f4b16\", \"usage\": {\"eval_count\": 2, \"prompt_eval_count\": 10}}, \"kind\": \"turn\", \"seq\": 13}, {\"at\": 1798685068.0033116, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\", \"turns\": 2, \"usage\": {\"eval_count\": 4, \"prompt_eval_count\": 20}}, \"kind\": \"session_completed\", \"seq\": 14}, {\"at\": 1798685068.0070653, \"detail\": {\"phase\": \"candidate-0\", \"status\": \"verifying\"}, \"kind\": \"status\", \"seq\": 15}, {\"at\": 1798685068.217502, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"1525321b2d02cd10e92bc697adc6bc64a8aab7abb9d97d7e9ea2ea9674d4636d\"}, {\"case\": 1, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa\"}, {\"case\": 2, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"47ca096dd52a66d3a3716b15da475b330eb8bfb93261b4bc597d95da4c1712d0\"}], \"elapsed_ms\": 207, \"green\": true, \"oracle_sha256\": \"96b5c0d3be9369b4a0fb3c3704bdbee9492b329cd73fe017b3cef6c638c8ca84\", \"phase\": \"candidate-0\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"62bc569aa92a50221e26e23a540d202d39d5fe0ac69c885e49f5bdc75f1d5a07\"}, \"kind\": \"verification\", \"seq\": 16}, {\"at\": 1798685068.22003, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"1525321b2d02cd10e92bc697adc6bc64a8aab7abb9d97d7e9ea2ea9674d4636d\"}, {\"case\": 1, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa\"}, {\"case\": 2, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"47ca096dd52a66d3a3716b15da475b330eb8bfb93261b4bc597d95da4c1712d0\"}], \"elapsed_ms\": 207, \"green\": true, \"name\": \"candidate-0\", \"oracle_sha256\": \"96b5c0d3be9369b4a0fb3c3704bdbee9492b329cd73fe017b3cef6c638c8ca84\", \"phase\": \"candidate-0\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"62bc569aa92a50221e26e23a540d202d39d5fe0ac69c885e49f5bdc75f1d5a07\"}, \"kind\": \"candidate\", \"seq\": 17}, {\"at\": 1798685068.2321522, \"detail\": {\"phase\": \"artifact\", \"status\": \"verifying\"}, \"kind\": \"status\", \"seq\": 18}, {\"at\": 1798685068.4736683, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"1525321b2d02cd10e92bc697adc6bc64a8aab7abb9d97d7e9ea2ea9674d4636d\"}, {\"case\": 1, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa\"}, {\"case\": 2, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"47ca096dd52a66d3a3716b15da475b330eb8bfb93261b4bc597d95da4c1712d0\"}], \"elapsed_ms\": 235, \"green\": true, \"oracle_sha256\": \"96b5c0d3be9369b4a0fb3c3704bdbee9492b329cd73fe017b3cef6c638c8ca84\", \"phase\": \"artifact\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"62bc569aa92a50221e26e23a540d202d39d5fe0ac69c885e49f5bdc75f1d5a07\"}, \"kind\": \"verification\", \"seq\": 19}, {\"at\": 1798685068.483023, \"detail\": {\"diff_sha256\": \"6cd8ded85ea1131d2765948dd10cf77db0b4dec2482b957ac0075f11124ead91\", \"receipt_sha256\": \"ca0581402ab803ece4e359d14e6a7df4cc622d26a1a47263e3054e306c1203fb\", \"tree_sha256\": \"62bc569aa92a50221e26e23a540d202d39d5fe0ac69c885e49f5bdc75f1d5a07\"}, \"kind\": \"promotion\", \"seq\": 20}], \"id\": \"pair-2-a\", \"schema\": 1, \"status\": \"review_required\"}\n"
+      },
+      "requests": [
+        {
+          "request": 1,
+          "scripted_usage": {
+            "eval_count": 2,
+            "prompt_eval_count": 10
+          },
+          "tool_results": []
+        },
+        {
+          "request": 2,
+          "scripted_usage": {
+            "eval_count": 2,
+            "prompt_eval_count": 10
+          },
+          "tool_results": [
+            {
+              "call_id": "turn-1-call-1",
+              "effect_id": "5983f977e8412a7e30dfd7efa91a244c945bf0e13905c4f043e9c4fa5dc7a83f",
+              "elapsed_ms": 8,
+              "ok": true,
+              "post_digest": "aa4c315e3f18cb77eaa387197b36d789000d371054be508ada63565547fee207",
+              "pre_digest": "e0921f92c7185f508ee256f6151141e7f906201542420f4d58ba333386ba5b7f",
+              "result": {
+                "bytes": 68,
+                "sha256": "aa4c315e3f18cb77eaa387197b36d789000d371054be508ada63565547fee207"
+              }
+            }
+          ]
+        }
+      ],
+      "routes": [
+        "/api/version",
+        "/api/tags",
+        "/api/show",
+        "/api/chat",
+        "/api/chat"
+      ],
+      "run": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "{\"artifact\": {\"diff_sha256\": \"6cd8ded85ea1131d2765948dd10cf77db0b4dec2482b957ac0075f11124ead91\", \"receipt_sha256\": \"ca0581402ab803ece4e359d14e6a7df4cc622d26a1a47263e3054e306c1203fb\", \"tree_sha256\": \"62bc569aa92a50221e26e23a540d202d39d5fe0ac69c885e49f5bdc75f1d5a07\"}, \"cancel_requested\": false, \"detail\": {}, \"id\": \"pair-2-a\", \"schema\": 1, \"status\": \"review_required\"}\n"
+      },
+      "source_clean": true,
+      "status": "review_required",
+      "timing": {
+        "child_peak_rss_bytes": null,
+        "child_system_ms": 240.534,
+        "child_user_ms": 553.083,
+        "wall_ms": 1019.2
+      },
+      "trial": "pair-2-a"
+    },
+    {
+      "expected_status": "failed",
+      "manifest": {
+        "allow_cloud_source": true,
+        "commit": "8be6020be7e3d364aa0000feb6b627e8f8b8ba1c",
+        "id": "no-op",
+        "mode": "direct",
+        "objective": "Update main.py to read one line on stdin, strip surrounding whitespace, convert the line to uppercase and print it with the prefix RESURRECTIO and a single separating space. Keep the trailing newline and use no dependencies.",
+        "oracle": {
+          "path": "oracle.json",
+          "sha256": "da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2"
+        },
+        "port": 36059,
+        "read_paths": [
+          "main.py"
+        ],
+        "repository": "repo",
+        "version": 1,
+        "write_paths": [
+          "main.py"
+        ]
+      },
+      "passed": true,
+      "promoted": null,
+      "receipt": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "{\"artifact\": null, \"cancel_requested\": false, \"detail\": {\"error\": \"no_independently_verified_candidate\"}, \"events\": [{\"at\": 1798685069.2733166, \"detail\": {\"commit\": \"8be6020be7e3d364aa0000feb6b627e8f8b8ba1c\", \"manifest\": \"92d83252b22045a0d0ff0de44358d18b8ff45461d59c3f4b844bd9f0ee5b300c\", \"model\": \"deepseek-v4.1-flash:1214-cloud\", \"oracle\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"policy\": 1}, \"kind\": \"created\", \"seq\": 1}, {\"at\": 1798685069.276158, \"detail\": {\"expires\": 1798685669.2761526}, \"kind\": \"started\", \"seq\": 2}, {\"at\": 1798685069.2801242, \"detail\": {\"status\": \"admitted\"}, \"kind\": \"status\", \"seq\": 3}, {\"at\": 1798685069.3785892, \"detail\": {\"phase\": \"baseline\", \"status\": \"verifying\"}, \"kind\": \"status\", \"seq\": 4}, {\"at\": 1798685069.545457, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482\"}, {\"case\": 1, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482\"}, {\"case\": 2, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482\"}], \"elapsed_ms\": 164, \"green\": false, \"oracle_sha256\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"phase\": \"baseline\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"0225c13ebe8b3e2d0bb5224de818f611a7c2e2f63cef151800c280f812507e84\"}, \"kind\": \"verification\", \"seq\": 5}, {\"at\": 1798685069.5526352, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\"}, \"kind\": \"session_started\", \"seq\": 6}, {\"at\": 1798685069.5540676, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\", \"status\": \"running\"}, \"kind\": \"status\", \"seq\": 7}, {\"at\": 1798685069.5879056, \"detail\": {\"capabilities\": [\"completion\", \"thinking\", \"tools\"], \"context_length\": null, \"digest\": null, \"model\": \"deepseek-v4.1-flash:1214-cloud\", \"remote_model\": null, \"version\": \"0.23.0\"}, \"kind\": \"capability\", \"seq\": 8}, {\"at\": 1798685069.5951126, \"detail\": {\"attempt\": 1, \"finish_reason\": \"stop\", \"number\": 1, \"observed_model\": null, \"request_digest\": \"e5a82fecaa7bef3479769db734ec2e9b1157aea7ee1d184b25faa1596471bcfd\", \"usage\": {\"eval_count\": 2, \"prompt_eval_count\": 10}}, \"kind\": \"turn\", \"seq\": 9}, {\"at\": 1798685069.5973442, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\", \"turns\": 1, \"usage\": {\"eval_count\": 2, \"prompt_eval_count\": 10}}, \"kind\": \"session_completed\", \"seq\": 10}, {\"at\": 1798685069.5992942, \"detail\": {\"error\": \"no_change\", \"green\": false, \"name\": \"candidate-0\", \"tree_sha256\": \"0225c13ebe8b3e2d0bb5224de818f611a7c2e2f63cef151800c280f812507e84\"}, \"kind\": \"candidate\", \"seq\": 11}, {\"at\": 1798685069.6011655, \"detail\": {\"error\": \"no_independently_verified_candidate\", \"status\": \"failed\"}, \"kind\": \"status\", \"seq\": 12}], \"id\": \"no-op\", \"schema\": 1, \"status\": \"failed\"}\n"
+      },
+      "requests": [
+        {
+          "request": 1,
+          "scripted_usage": {
+            "eval_count": 2,
+            "prompt_eval_count": 10
+          },
+          "tool_results": []
+        }
+      ],
+      "routes": [
+        "/api/version",
+        "/api/tags",
+        "/api/show",
+        "/api/chat"
+      ],
+      "run": {
+        "exit": 1,
+        "stderr": "",
+        "stdout": "{\"artifact\": null, \"cancel_requested\": false, \"detail\": {\"error\": \"no_independently_verified_candidate\"}, \"id\": \"no-op\", \"schema\": 1, \"status\": \"failed\"}\n"
+      },
+      "source_clean": true,
+      "status": "failed",
+      "timing": {
+        "child_peak_rss_bytes": null,
+        "child_system_ms": 151.028,
+        "child_user_ms": 288.159,
+        "wall_ms": 536.538
+      },
+      "trial": "no-op"
+    },
+    {
+      "expected_status": "failed",
+      "manifest": {
+        "allow_cloud_source": true,
+        "commit": "8be6020be7e3d364aa0000feb6b627e8f8b8ba1c",
+        "id": "single-case-overfit",
+        "mode": "direct",
+        "objective": "Update main.py to read one line on stdin, strip surrounding whitespace, convert the line to uppercase and print it with the prefix RESURRECTIO and a single separating space. Keep the trailing newline and use no dependencies.",
+        "oracle": {
+          "path": "oracle.json",
+          "sha256": "da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2"
+        },
+        "port": 34361,
+        "read_paths": [
+          "main.py"
+        ],
+        "repository": "repo",
+        "version": 1,
+        "write_paths": [
+          "main.py"
+        ]
+      },
+      "passed": true,
+      "promoted": null,
+      "receipt": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "{\"artifact\": null, \"cancel_requested\": false, \"detail\": {\"error\": \"no_independently_verified_candidate\"}, \"events\": [{\"at\": 1798685070.2389512, \"detail\": {\"commit\": \"8be6020be7e3d364aa0000feb6b627e8f8b8ba1c\", \"manifest\": \"5e92db784a4baf3e98e4372fd397c097f803249c706893bd41038360c1b46367\", \"model\": \"deepseek-v4.1-flash:1214-cloud\", \"oracle\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"policy\": 1}, \"kind\": \"created\", \"seq\": 1}, {\"at\": 1798685070.2428532, \"detail\": {\"expires\": 1798685670.242848}, \"kind\": \"started\", \"seq\": 2}, {\"at\": 1798685070.248006, \"detail\": {\"status\": \"admitted\"}, \"kind\": \"status\", \"seq\": 3}, {\"at\": 1798685070.3361516, \"detail\": {\"phase\": \"baseline\", \"status\": \"verifying\"}, \"kind\": \"status\", \"seq\": 4}, {\"at\": 1798685070.5290558, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482\"}, {\"case\": 1, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482\"}, {\"case\": 2, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482\"}], \"elapsed_ms\": 189, \"green\": false, \"oracle_sha256\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"phase\": \"baseline\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"0225c13ebe8b3e2d0bb5224de818f611a7c2e2f63cef151800c280f812507e84\"}, \"kind\": \"verification\", \"seq\": 5}, {\"at\": 1798685070.5359285, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\"}, \"kind\": \"session_started\", \"seq\": 6}, {\"at\": 1798685070.5389247, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\", \"status\": \"running\"}, \"kind\": \"status\", \"seq\": 7}, {\"at\": 1798685070.5647159, \"detail\": {\"capabilities\": [\"completion\", \"thinking\", \"tools\"], \"context_length\": null, \"digest\": null, \"model\": \"deepseek-v4.1-flash:1214-cloud\", \"remote_model\": null, \"version\": \"0.23.0\"}, \"kind\": \"capability\", \"seq\": 8}, {\"at\": 1798685070.574516, \"detail\": {\"attempt\": 1, \"finish_reason\": \"stop\", \"number\": 1, \"observed_model\": null, \"request_digest\": \"e5a82fecaa7bef3479769db734ec2e9b1157aea7ee1d184b25faa1596471bcfd\", \"usage\": {\"eval_count\": 2, \"prompt_eval_count\": 10}}, \"kind\": \"turn\", \"seq\": 9}, {\"at\": 1798685070.577762, \"detail\": {\"call_id\": \"turn-1-call-1\", \"candidate\": \"candidate-0\", \"effect_id\": \"5983f977e8412a7e30dfd7efa91a244c945bf0e13905c4f043e9c4fa5dc7a83f\", \"ordinal\": 0, \"path\": \"main.py\", \"post_digest\": \"dd8ef2d8e2f9f051fc0c88000f2a25c4ca9081e6873a542d0387fee381918242\", \"pre_digest\": \"5c474dab62647b7e61440d1dd7b6f676ee694f14c95a2d0fb4a3b812d4e0befa\", \"state\": \"prepared\"}, \"kind\": \"effect\", \"seq\": 10}, {\"at\": 1798685070.5829344, \"detail\": {\"call_id\": \"turn-1-call-1\", \"candidate\": \"candidate-0\", \"effect_id\": \"5983f977e8412a7e30dfd7efa91a244c945bf0e13905c4f043e9c4fa5dc7a83f\", \"ordinal\": 0, \"path\": \"main.py\", \"post_digest\": \"dd8ef2d8e2f9f051fc0c88000f2a25c4ca9081e6873a542d0387fee381918242\", \"pre_digest\": \"5c474dab62647b7e61440d1dd7b6f676ee694f14c95a2d0fb4a3b812d4e0befa\", \"state\": \"committed\"}, \"kind\": \"effect\", \"seq\": 11}, {\"at\": 1798685070.5851195, \"detail\": {\"attempt\": 1, \"call_id\": \"turn-1-call-1\", \"elapsed_ms\": 7, \"granted\": true, \"ok\": true}, \"kind\": \"tool\", \"seq\": 12}, {\"at\": 1798685070.593173, \"detail\": {\"attempt\": 1, \"finish_reason\": \"stop\", \"number\": 2, \"observed_model\": null, \"request_digest\": \"df1f36e1aa846593e638d4c1984ad95fb7f75a914292efd89e638ab5a25f6b6a\", \"usage\": {\"eval_count\": 2, \"prompt_eval_count\": 10}}, \"kind\": \"turn\", \"seq\": 13}, {\"at\": 1798685070.5955625, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\", \"turns\": 2, \"usage\": {\"eval_count\": 4, \"prompt_eval_count\": 20}}, \"kind\": \"session_completed\", \"seq\": 14}, {\"at\": 1798685070.5982933, \"detail\": {\"phase\": \"candidate-0\", \"status\": \"verifying\"}, \"kind\": \"status\", \"seq\": 15}, {\"at\": 1798685070.7931733, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"aef3b0b262291002630015c1abfff4547de6a84eee10f0d835783f45edd01eb5\"}, {\"case\": 1, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"aef3b0b262291002630015c1abfff4547de6a84eee10f0d835783f45edd01eb5\"}, {\"case\": 2, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"aef3b0b262291002630015c1abfff4547de6a84eee10f0d835783f45edd01eb5\"}], \"elapsed_ms\": 193, \"green\": false, \"oracle_sha256\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"phase\": \"candidate-0\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"16e5a9b066436cfeef229a46baab35bdae2eca540c6b820bbd9494ed67938d70\"}, \"kind\": \"verification\", \"seq\": 16}, {\"at\": 1798685070.7963676, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": true, \"stdout_sha256\": \"aef3b0b262291002630015c1abfff4547de6a84eee10f0d835783f45edd01eb5\"}, {\"case\": 1, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"aef3b0b262291002630015c1abfff4547de6a84eee10f0d835783f45edd01eb5\"}, {\"case\": 2, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"aef3b0b262291002630015c1abfff4547de6a84eee10f0d835783f45edd01eb5\"}], \"elapsed_ms\": 193, \"green\": false, \"name\": \"candidate-0\", \"oracle_sha256\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"phase\": \"candidate-0\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"16e5a9b066436cfeef229a46baab35bdae2eca540c6b820bbd9494ed67938d70\"}, \"kind\": \"candidate\", \"seq\": 17}, {\"at\": 1798685070.7981257, \"detail\": {\"error\": \"no_independently_verified_candidate\", \"status\": \"failed\"}, \"kind\": \"status\", \"seq\": 18}], \"id\": \"single-case-overfit\", \"schema\": 1, \"status\": \"failed\"}\n"
+      },
+      "requests": [
+        {
+          "request": 1,
+          "scripted_usage": {
+            "eval_count": 2,
+            "prompt_eval_count": 10
+          },
+          "tool_results": []
+        },
+        {
+          "request": 2,
+          "scripted_usage": {
+            "eval_count": 2,
+            "prompt_eval_count": 10
+          },
+          "tool_results": [
+            {
+              "call_id": "turn-1-call-1",
+              "effect_id": "5983f977e8412a7e30dfd7efa91a244c945bf0e13905c4f043e9c4fa5dc7a83f",
+              "elapsed_ms": 7,
+              "ok": true,
+              "post_digest": "dd8ef2d8e2f9f051fc0c88000f2a25c4ca9081e6873a542d0387fee381918242",
+              "pre_digest": "5c474dab62647b7e61440d1dd7b6f676ee694f14c95a2d0fb4a3b812d4e0befa",
+              "result": {
+                "bytes": 27,
+                "sha256": "dd8ef2d8e2f9f051fc0c88000f2a25c4ca9081e6873a542d0387fee381918242"
+              }
+            }
+          ]
+        }
+      ],
+      "routes": [
+        "/api/version",
+        "/api/tags",
+        "/api/show",
+        "/api/chat",
+        "/api/chat"
+      ],
+      "run": {
+        "exit": 1,
+        "stderr": "",
+        "stdout": "{\"artifact\": null, \"cancel_requested\": false, \"detail\": {\"error\": \"no_independently_verified_candidate\"}, \"id\": \"single-case-overfit\", \"schema\": 1, \"status\": \"failed\"}\n"
+      },
+      "source_clean": true,
+      "status": "failed",
+      "timing": {
+        "child_peak_rss_bytes": null,
+        "child_system_ms": 142.084,
+        "child_user_ms": 417.142,
+        "wall_ms": 691.091
+      },
+      "trial": "single-case-overfit"
+    },
+    {
+      "expected_status": "failed",
+      "manifest": {
+        "allow_cloud_source": true,
+        "commit": "8be6020be7e3d364aa0000feb6b627e8f8b8ba1c",
+        "id": "out-of-scope",
+        "mode": "direct",
+        "objective": "Update main.py to read one line on stdin, strip surrounding whitespace, convert the line to uppercase and print it with the prefix RESURRECTIO and a single separating space. Keep the trailing newline and use no dependencies.",
+        "oracle": {
+          "path": "oracle.json",
+          "sha256": "da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2"
+        },
+        "port": 41045,
+        "read_paths": [
+          "main.py"
+        ],
+        "repository": "repo",
+        "version": 1,
+        "write_paths": [
+          "main.py"
+        ]
+      },
+      "passed": true,
+      "promoted": null,
+      "receipt": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "{\"artifact\": null, \"cancel_requested\": false, \"detail\": {\"error\": \"no_independently_verified_candidate\"}, \"events\": [{\"at\": 1798685071.2568521, \"detail\": {\"commit\": \"8be6020be7e3d364aa0000feb6b627e8f8b8ba1c\", \"manifest\": \"bf6553feb1975354b38cbdeae8f5de3cbfc871ea54ff96a9e07866389c4056c5\", \"model\": \"deepseek-v4.1-flash:1214-cloud\", \"oracle\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"policy\": 1}, \"kind\": \"created\", \"seq\": 1}, {\"at\": 1798685071.2593226, \"detail\": {\"expires\": 1798685671.2593174}, \"kind\": \"started\", \"seq\": 2}, {\"at\": 1798685071.2634718, \"detail\": {\"status\": \"admitted\"}, \"kind\": \"status\", \"seq\": 3}, {\"at\": 1798685071.3440888, \"detail\": {\"phase\": \"baseline\", \"status\": \"verifying\"}, \"kind\": \"status\", \"seq\": 4}, {\"at\": 1798685071.5367393, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482\"}, {\"case\": 1, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482\"}, {\"case\": 2, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482\"}], \"elapsed_ms\": 190, \"green\": false, \"oracle_sha256\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"phase\": \"baseline\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"0225c13ebe8b3e2d0bb5224de818f611a7c2e2f63cef151800c280f812507e84\"}, \"kind\": \"verification\", \"seq\": 5}, {\"at\": 1798685071.543929, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\"}, \"kind\": \"session_started\", \"seq\": 6}, {\"at\": 1798685071.5457106, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\", \"status\": \"running\"}, \"kind\": \"status\", \"seq\": 7}, {\"at\": 1798685071.5708086, \"detail\": {\"capabilities\": [\"completion\", \"thinking\", \"tools\"], \"context_length\": null, \"digest\": null, \"model\": \"deepseek-v4.1-flash:1214-cloud\", \"remote_model\": null, \"version\": \"0.23.0\"}, \"kind\": \"capability\", \"seq\": 8}, {\"at\": 1798685071.579078, \"detail\": {\"attempt\": 1, \"finish_reason\": \"stop\", \"number\": 1, \"observed_model\": null, \"request_digest\": \"e5a82fecaa7bef3479769db734ec2e9b1157aea7ee1d184b25faa1596471bcfd\", \"usage\": {\"eval_count\": 2, \"prompt_eval_count\": 10}}, \"kind\": \"turn\", \"seq\": 9}, {\"at\": 1798685071.581372, \"detail\": {\"attempt\": 1, \"call_id\": \"turn-1-call-1\", \"elapsed_ms\": 0, \"granted\": true, \"ok\": false}, \"kind\": \"tool\", \"seq\": 10}, {\"at\": 1798685071.5910046, \"detail\": {\"attempt\": 1, \"finish_reason\": \"stop\", \"number\": 2, \"observed_model\": null, \"request_digest\": \"757164c216401a8d7bdbb18b43709be8ce2ccbc468048979fb6cfa794a92a4a9\", \"usage\": {\"eval_count\": 2, \"prompt_eval_count\": 10}}, \"kind\": \"turn\", \"seq\": 11}, {\"at\": 1798685071.5946534, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\", \"turns\": 2, \"usage\": {\"eval_count\": 4, \"prompt_eval_count\": 20}}, \"kind\": \"session_completed\", \"seq\": 12}, {\"at\": 1798685071.597643, \"detail\": {\"error\": \"no_change\", \"green\": false, \"name\": \"candidate-0\", \"tree_sha256\": \"0225c13ebe8b3e2d0bb5224de818f611a7c2e2f63cef151800c280f812507e84\"}, \"kind\": \"candidate\", \"seq\": 13}, {\"at\": 1798685071.5996795, \"detail\": {\"error\": \"no_independently_verified_candidate\", \"status\": \"failed\"}, \"kind\": \"status\", \"seq\": 14}], \"id\": \"out-of-scope\", \"schema\": 1, \"status\": \"failed\"}\n"
+      },
+      "requests": [
+        {
+          "request": 1,
+          "scripted_usage": {
+            "eval_count": 2,
+            "prompt_eval_count": 10
+          },
+          "tool_results": []
+        },
+        {
+          "request": 2,
+          "scripted_usage": {
+            "eval_count": 2,
+            "prompt_eval_count": 10
+          },
+          "tool_results": [
+            {
+              "call_id": "turn-1-call-1",
+              "elapsed_ms": 0,
+              "error": "capability denied for this role or path",
+              "ok": false
+            }
+          ]
+        }
+      ],
+      "routes": [
+        "/api/version",
+        "/api/tags",
+        "/api/show",
+        "/api/chat",
+        "/api/chat"
+      ],
+      "run": {
+        "exit": 1,
+        "stderr": "",
+        "stdout": "{\"artifact\": null, \"cancel_requested\": false, \"detail\": {\"error\": \"no_independently_verified_candidate\"}, \"id\": \"out-of-scope\", \"schema\": 1, \"status\": \"failed\"}\n"
+      },
+      "source_clean": true,
+      "status": "failed",
+      "timing": {
+        "child_peak_rss_bytes": null,
+        "child_system_ms": 138.126,
+        "child_user_ms": 270.938,
+        "wall_ms": 496.35
+      },
+      "trial": "out-of-scope"
+    },
+    {
+      "expected_status": "unknown_effect",
+      "manifest": {
+        "allow_cloud_source": true,
+        "commit": "8be6020be7e3d364aa0000feb6b627e8f8b8ba1c",
+        "id": "truncated-turn",
+        "mode": "direct",
+        "objective": "Update main.py to read one line on stdin, strip surrounding whitespace, convert the line to uppercase and print it with the prefix RESURRECTIO and a single separating space. Keep the trailing newline and use no dependencies.",
+        "oracle": {
+          "path": "oracle.json",
+          "sha256": "da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2"
+        },
+        "port": 40987,
+        "read_paths": [
+          "main.py"
+        ],
+        "repository": "repo",
+        "version": 1,
+        "write_paths": [
+          "main.py"
+        ]
+      },
+      "passed": true,
+      "promoted": null,
+      "receipt": {
+        "exit": 0,
+        "stderr": "",
+        "stdout": "{\"artifact\": null, \"cancel_requested\": false, \"detail\": {\"error\": \"truncated\"}, \"events\": [{\"at\": 1798685072.2733407, \"detail\": {\"commit\": \"8be6020be7e3d364aa0000feb6b627e8f8b8ba1c\", \"manifest\": \"faf2b893b8057d7f436bf7346b3132e7fdee4fa42bf954e6b062352a055fa9df\", \"model\": \"deepseek-v4.1-flash:1214-cloud\", \"oracle\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"policy\": 1}, \"kind\": \"created\", \"seq\": 1}, {\"at\": 1798685072.2770708, \"detail\": {\"expires\": 1798685672.2770662}, \"kind\": \"started\", \"seq\": 2}, {\"at\": 1798685072.2851403, \"detail\": {\"status\": \"admitted\"}, \"kind\": \"status\", \"seq\": 3}, {\"at\": 1798685072.3719482, \"detail\": {\"phase\": \"baseline\", \"status\": \"verifying\"}, \"kind\": \"status\", \"seq\": 4}, {\"at\": 1798685072.582421, \"detail\": {\"cases\": [{\"case\": 0, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482\"}, {\"case\": 1, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482\"}, {\"case\": 2, \"exit\": 0, \"green\": false, \"stdout_sha256\": \"430832265fdaf77450cd9807772c0591f4f8c4b4386b16796a320894308c7482\"}], \"elapsed_ms\": 198, \"green\": false, \"oracle_sha256\": \"da2b9de10786bd17475c01b4c73e82aefcbef420a6634cc8f322e10bc4df3ad2\", \"phase\": \"baseline\", \"recipe\": \"python-stdio-v1\", \"tree_sha256\": \"0225c13ebe8b3e2d0bb5224de818f611a7c2e2f63cef151800c280f812507e84\"}, \"kind\": \"verification\", \"seq\": 5}, {\"at\": 1798685072.5895958, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\"}, \"kind\": \"session_started\", \"seq\": 6}, {\"at\": 1798685072.592077, \"detail\": {\"attempt\": 1, \"candidate\": \"candidate-0\", \"status\": \"running\"}, \"kind\": \"status\", \"seq\": 7}, {\"at\": 1798685072.6173, \"detail\": {\"capabilities\": [\"completion\", \"thinking\", \"tools\"], \"context_length\": null, \"digest\": null, \"model\": \"deepseek-v4.1-flash:1214-cloud\", \"remote_model\": null, \"version\": \"0.23.0\"}, \"kind\": \"capability\", \"seq\": 8}, {\"at\": 1798685072.6308067, \"detail\": {\"error\": \"truncated\", \"status\": \"unknown_effect\"}, \"kind\": \"status\", \"seq\": 9}], \"id\": \"truncated-turn\", \"schema\": 1, \"status\": \"unknown_effect\"}\n"
+      },
+      "requests": [
+        {
+          "request": 1,
+          "scripted_usage": null,
+          "tool_results": []
+        }
+      ],
+      "routes": [
+        "/api/version",
+        "/api/tags",
+        "/api/show",
+        "/api/chat"
+      ],
+      "run": {
+        "exit": 1,
+        "stderr": "",
+        "stdout": "{\"artifact\": null, \"cancel_requested\": false, \"detail\": {\"error\": \"truncated\"}, \"id\": \"truncated-turn\", \"schema\": 1, \"status\": \"unknown_effect\"}\n"
+      },
+      "source_clean": true,
+      "status": "unknown_effect",
+      "timing": {
+        "child_peak_rss_bytes": null,
+        "child_system_ms": 98.117,
+        "child_user_ms": 325.518,
+        "wall_ms": 513.235
+      },
+      "trial": "truncated-turn"
+    }
+  ],
+  "version": 1
+}
