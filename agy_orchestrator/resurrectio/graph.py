@@ -88,7 +88,8 @@ def _run_node(run, task, node, merged, sandbox, deadline):
     if not run.journal.get(worked):
         Router(run.journal, scope, name, 0).recover()
         run._validate_candidate(scope, name, initial)
-        run._session(scope, name, deadline, objective=node.objective, completion_checkpoint=worked)
+        run._session(scope, name, deadline, objective=node.objective, completion_checkpoint=worked,
+                     recovery=(initial, sandbox, f"graph-verified-{node.id}"))
     actual = run._validate_candidate(scope, name, initial)
     changed = sorted(path for path in scope.paths if actual.get(path) != initial.get(path))
     if not set(changed) <= node.writes or any(path not in actual for path in changed):

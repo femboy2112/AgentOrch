@@ -707,6 +707,7 @@ def run_session(prompt, router, *, client, tools, limits=SessionLimits(), deadli
         if num_predict <= 0:
             raise WorkerError("requested output token budget exhausted", kind="budget")
         prediction_reserved += num_predict
+        emit("turn_intent", {"number": turn_number})
         turn = client.chat(messages, tools, deadline=deadline, num_predict=num_predict,
                            max_context_bytes=limits.max_context_bytes,
                            max_response_bytes=limits.max_response_bytes, strict=True,

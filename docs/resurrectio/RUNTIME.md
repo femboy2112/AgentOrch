@@ -90,3 +90,14 @@ Exit zero from `run`, `resume` or a completed `work` indicates the artifact reac
 publishing. `status` checks the receipt, tree and diff hashes. Delivery and PR merge remain
 separate operator actions. The scoped [Furnace adapter](FURNACE_ADAPTER.md) provides execution
 receipts for separately approved jobs.
+
+### Interrupted inference
+
+Resume checks the pinned strict implementation and verifier executable fingerprint before reusing
+a journal. Older or mismatched journals remain available through `status`; preserve them along with
+their original release. Each verification receipt records its runtime fingerprint and oracle digest.
+
+Once a turn intent is durable, an incomplete session does not automatically start another request.
+Resume reconciles the recorded writes and may continue to final promotion if the changed candidate
+independently passes. A pending inference quarantine, an unchanged candidate or a candidate that
+remains red stops for operator reconciliation. A fresh attempt requires a new approved run identity.

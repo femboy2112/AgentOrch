@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import difflib
+import hashlib
 import io
 import os
 import re
 import stat
+import sys
 import tempfile
 import time
 from dataclasses import replace
@@ -22,7 +24,7 @@ from agy_orchestrator.core.agents.ollama_worker import (
     tool_specs,
 )
 
-from .sandbox import Sandbox, VerifierUnavailable
+from .sandbox import BWRAP, PRLIMIT, PYTHON, Sandbox, VerifierUnavailable
 from .spec import (
     MAX_SOURCE_BYTES,
     SHA256,
@@ -57,6 +59,32 @@ WORKER_LIMITS = SessionLimits(max_turns=8, max_calls=16, max_repairs=1,
                               max_reported_tokens=98304, timeout=150)
 STAGING_PREFIX = ".agentorch-"
 WRITE_TEMP = re.compile(r"\.agentorch-[0-9a-f]{32}\Z")
+
+
+def runtime_identity() -> str:
+    """Fingerprint the strict implementation and the local verifier executables."""
+    runtime = Path(__file__).resolve().parent
+    package = runtime.parent
+    paths = {
+        name: runtime / f"{name}.py"
+        for name in ("cli", "graph", "runtime", "sandbox", "spec", "state")
+    }
+    paths.update({
+        "entry": package.parent / "harness" / "__main__.py",
+        "ollama": package / "core" / "agents" / "ollama_worker.py",
+        "controller_python": Path(sys.executable),
+        "verifier_python": Path(PYTHON),
+        "bubblewrap": Path(BWRAP),
+        "prlimit": Path(PRLIMIT),
+    })
+    files = {}
+    for name, path in paths.items():
+        checksum = hashlib.sha256()
+        with path.open("rb") as stream:
+            for data in iter(lambda: stream.read(1024 * 1024), b""):
+                checksum.update(data)
+        files[name] = checksum.hexdigest()
+    return digest(canonical({"files": files, "kernel": os.uname().release, "policy": POLICY}))
 
 
 def snapshot(parent: Path, name: str, files: dict[str, bytes], paths) -> Path:
@@ -344,12 +372,13 @@ class Run:
                for oracle in (task.oracle, *(node.oracle for node in task.graph))):
             raise Refused("oracle may not live in the state workspace")
         pins = {"manifest": task.manifest_digest, "oracle": task.oracle.sha256,
-                "commit": task.commit, "policy": POLICY, "model": DEFAULT_MODEL}
+                "commit": task.commit, "policy": POLICY, "model": DEFAULT_MODEL,
+                "runtime_sha256": runtime_identity()}
         if pinned is None:
             atomic_write(path, manifest)
             self.journal.record("created", pins, pins=pins, status="queued", created=time.time())
         elif pinned != pins:
-            raise Refused("task source, oracle, model or policy changed")
+            raise Refused("task source, oracle, model or verifier runtime changed")
         expires = self.journal.get("expires")
         if expires is None and start and self.journal.get("status") not in TERMINAL:
             expires = time.time() + MAX_RUN_SECONDS
@@ -360,9 +389,12 @@ class Run:
     def _verify(self, name, task, sandbox, deadline, *, checkpoint):
         tree = self.root / name
         before = tree_digest(inspect_tree(tree, task.paths))
+        runtime_sha256 = self.journal.get("pins")["runtime_sha256"]
         previous = self.journal.get(checkpoint)
         if previous is not None:
-            if previous["tree_sha256"] != before:
+            if (previous.get("runtime_sha256") != runtime_sha256
+                    or previous.get("oracle_sha256") != task.oracle.sha256
+                    or previous["tree_sha256"] != before):
                 raise Uncertain("verification checkpoint no longer matches the snapshot")
             return previous
         self.journal.status("verifying", phase=name)
@@ -371,12 +403,31 @@ class Run:
             receipt = sandbox.verify(tree, task.oracle, deadline, self.stop)
         if tree_digest(inspect_tree(tree, task.paths)) != before:
             raise Uncertain("verified snapshot changed during the verifier")
-        receipt.update(tree_sha256=before, phase=name, elapsed_ms=int((time.monotonic() - started) * 1000))
+        receipt.update(tree_sha256=before, phase=name, runtime_sha256=runtime_sha256,
+                       elapsed_ms=int((time.monotonic() - started) * 1000))
         self.journal.record("verification", receipt, **{checkpoint: receipt})
         return receipt
 
     def _session(self, task, candidate, deadline, *, repair=False, writable=True, objective=None,
-                 completion_checkpoint=None, retain_answer=False):
+                 completion_checkpoint, retain_answer=False, recovery=None):
+        pending = self.journal.get("pending_session")
+        if pending is not None:
+            if (not writable or recovery is None or pending["candidate"] != candidate
+                    or pending["checkpoint"] != completion_checkpoint):
+                raise Uncertain("previous session needs operator reconciliation")
+            if (self.admission.root / "inference.pending").exists():
+                raise Uncertain("previous inference may still be running")
+            base, sandbox, verification_checkpoint = recovery
+            Router(self.journal, task, candidate, pending["attempt"]).recover()
+            actual = self._validate_candidate(task, candidate, base)
+            if actual == base:
+                raise Uncertain("interrupted session has no verified effect")
+            verdict = self._verify(candidate, task, sandbox, deadline, checkpoint=verification_checkpoint)
+            if not verdict["green"]:
+                raise Uncertain("interrupted session did not produce a verified effect")
+            self.journal.record("session_reconciled", pending, pending_session=None,
+                                **{completion_checkpoint: True})
+            return None
         attempt = self.journal.get("sessions", 0) + 1
         if attempt > MAX_SESSIONS:
             raise Refused("durable session budget exhausted")
@@ -395,6 +446,10 @@ class Run:
                 if pinned is not None and detail != pinned:
                     raise Refused("daemon/model capabilities changed since admission")
                 self.journal.record("capability", detail, capability=detail)
+            elif kind == "turn_intent":
+                pending = {"candidate": candidate, "checkpoint": completion_checkpoint,
+                           "attempt": attempt, "turn": detail["number"]}
+                self.journal.record(kind, pending, pending_session=pending)
             else:
                 self.journal.record(kind, {"attempt": attempt, **detail})
 
@@ -409,12 +464,10 @@ class Run:
         result = run_session(prompt, router, client=client, tools=tool_specs(writable),
                              limits=WORKER_LIMITS, deadline=deadline, on_event=on_event,
                              final_validator=validator)
-        completion = {}
-        if completion_checkpoint:
-            completion[completion_checkpoint] = result.answer if retain_answer else True
+        completion = result.answer if retain_answer else True
         self.journal.record("session_completed", {"attempt": attempt, "candidate": candidate,
                                                   "usage": result.usage, "turns": result.turns},
-                            **completion)
+                            pending_session=None, **{completion_checkpoint: completion})
         return result.answer
 
     def _validate_candidate(self, task, name, base):
@@ -461,7 +514,9 @@ class Run:
                 if not self.journal.get(checkpoint):
                     Router(self.journal, task, name, 0).recover()
                     self._validate_candidate(task, name, base)
-                    self._session(task, name, deadline, repair=attempt > 0, completion_checkpoint=checkpoint)
+                    self._session(task, name, deadline, repair=attempt > 0,
+                                  completion_checkpoint=checkpoint,
+                                  recovery=(base, sandbox, f"verified-{checkpoint}"))
                 actual = self._validate_candidate(task, name, base)
                 if actual != base:
                     verdict = self._verify(name, task, sandbox, deadline, checkpoint=f"verified-{checkpoint}")
@@ -525,6 +580,7 @@ class Run:
         atomic_write(self.root / "artifact.diff", patch)
         receipt = {"schema": 1, "id": task.id, "status": "review_required", "commit": task.commit,
                    "model": self.journal.get("capability"), "manifest_sha256": task.manifest_digest,
+                   "runtime_sha256": self.journal.get("pins")["runtime_sha256"],
                    "baseline": self.journal.get("baseline"), "candidate": selected,
                    "final": final, "joined_nodes": node_checks, "diff_sha256": digest(patch),
                    "critique_sha256": critique_sha256,

@@ -269,6 +269,60 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(result["status"], "blocked")
         self.assertEqual(daemon.routes, [])
 
+    def test_runtime_change_refuses_resume_but_preserves_saved_record(self):
+        with Daemon([]) as daemon:
+            manifest, task = self._task(daemon)
+            with patch("agy_orchestrator.resurrectio.runtime.runtime_identity", return_value="a" * 64):
+                self.assertEqual(self._command("queue", str(manifest))[0], 0)
+            with patch("agy_orchestrator.resurrectio.runtime.runtime_identity", return_value="b" * 64):
+                rc, result = self._command("resume", task.id)
+            self.assertEqual(rc, 1)
+            self.assertEqual(result["status"], "blocked")
+            self.assertIn("runtime changed", result["error"])
+            with Journal(self.state, task.id) as journal:
+                self.assertEqual(journal.get("pins")["runtime_sha256"], "a" * 64)
+            self.assertEqual(daemon.routes, [])
+
+    def _resume_interrupted_effect(self, contents, expected):
+        class Interrupted(BaseException):
+            pass
+
+        record = Journal.record
+
+        def interrupt_after_effect(journal, kind, detail=None, **updates):
+            record(journal, kind, detail, **updates)
+            if kind == "tool" and detail["ok"]:
+                raise Interrupted
+
+        with Daemon([[write(contents)]]) as daemon:
+            manifest, task = self._task(daemon)
+            with patch.object(Journal, "record", interrupt_after_effect), self.assertRaises(Interrupted):
+                self._command("run", str(manifest))
+            with Journal(self.state, task.id) as journal:
+                self.assertEqual(journal.get("pending_session")["turn"], 1)
+                self.assertEqual([e["state"] for e in journal.get("effects").values()], ["committed"])
+            routes = list(daemon.routes)
+            rc, result = self._command("resume", task.id)
+            self.assertEqual(daemon.routes, routes)
+            self.assertEqual(len(daemon.requests), 1)
+            self.assertEqual(result["status"], expected)
+            self.assertEqual(rc, int(expected != "review_required"))
+            with Journal(self.state, task.id) as journal:
+                self.assertEqual(journal.get("sessions"), 1)
+                if expected == "review_required":
+                    self.assertIsNone(journal.get("pending_session"))
+                    verified = journal.get("verified-artifact")
+                    self.assertEqual(verified["runtime_sha256"], journal.get("pins")["runtime_sha256"])
+                else:
+                    self.assertIsNotNone(journal.get("pending_session"))
+                    self.assertIsNone(result["artifact"])
+
+    def test_resume_verifies_committed_effect_without_repeating_a_request(self):
+        self._resume_interrupted_effect(SOLUTION, "review_required")
+
+    def test_resume_holds_unverified_effect_without_repeating_a_request(self):
+        self._resume_interrupted_effect(b'print("wrong")\n', "unknown_effect")
+
     def test_real_sandbox_denies_host_env_files_network_and_processes(self):
         sandbox = Sandbox(self.state)
         sandbox.probe()
