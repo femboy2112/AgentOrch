@@ -1234,6 +1234,11 @@ def _cmd_dashboard(args) -> int:
 
 
 def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "resurrectio":
+        from agy_orchestrator.resurrectio.cli import main as resurrectio_main
+
+        return resurrectio_main(argv[1:])
     # Reap any spawned worker trees if this process is killed from outside
     # (kill/pkill SIGTERM/SIGHUP, atexit); SIGKILL is covered by the worker cgroup
     # hard-kill reaper. Both only ever touch workers we spawned.
