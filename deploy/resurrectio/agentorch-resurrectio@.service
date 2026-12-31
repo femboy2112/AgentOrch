@@ -1,0 +1,35 @@
+[Unit]
+Description=AgentOrch RESURRECTIO operator-approved task %i
+RequiresMountsFor=/opt/agentorch /var/lib/agentorch
+
+[Service]
+Type=exec
+User=agentorch
+Group=agentorch
+WorkingDirectory=/opt/agentorch/current
+StateDirectory=agentorch
+StateDirectoryMode=0700
+Environment=HOME=/var/lib/agentorch
+Environment=XDG_STATE_HOME=/var/lib/agentorch/.local/state
+UMask=0077
+ExecStartPre=/usr/bin/python3 -m scripts.resurrectio_preflight --state-dir /var/lib/agentorch --confirm-durable --require-service-caps
+ExecStart=/usr/bin/python3 -m harness resurrectio --state-dir /var/lib/agentorch run /etc/agentorch/tasks/%i.json
+Restart=no
+RuntimeMaxSec=15min
+TimeoutStopSec=20s
+KillMode=control-group
+MemoryMax=768M
+MemorySwapMax=0
+TasksMax=64
+CPUQuota=100%
+LimitNOFILE=256
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=
+AmbientCapabilities=
