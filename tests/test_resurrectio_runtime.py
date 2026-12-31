@@ -289,9 +289,9 @@ class RuntimeTests(unittest.TestCase):
 
         record = Journal.record
 
-        def interrupt_after_effect(journal, kind, detail=None, **updates):
-            record(journal, kind, detail, **updates)
-            if kind == "tool" and detail["ok"]:
+        def interrupt_after_effect(journal, kind, event_detail=None, **updates):
+            record(journal, kind, event_detail, **updates)
+            if kind == "tool" and event_detail["ok"]:
                 raise Interrupted
 
         with Daemon([[write(contents)]]) as daemon:
