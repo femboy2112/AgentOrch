@@ -25,7 +25,7 @@ CATALOG_SHA256 = "a863e1d007cdec28e7e5bc87f3afa6663cfd5de4bd99570a3821a7f1886e6f
 # CANDIDATE, NOT ADOPTED. Nothing runs from this: ToadRemote accepts TOADSTOOL_COMMIT alone and refuses a bound
 # submit. It names the source with the admission cutoff that the offline wire tests drive (same catalog).
 # docs/resurrectio/FURNACE_ADAPTER.md says what adoption needs.
-CANDIDATE_TOADSTOOL_COMMIT = "200f4cabb542722424460308875054fba50f04e2"
+CANDIDATE_TOADSTOOL_COMMIT = "52637a80c2dbf034aa87d09489d5bc973e38fbe5"
 RECIPES = {
     "smoke-c": ({}, 600, "build/smoke"),
     "python-unittest": ({"testdir": ("tests", "test", ".")}, 1500, None),

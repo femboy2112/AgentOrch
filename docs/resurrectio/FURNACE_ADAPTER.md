@@ -111,8 +111,8 @@ time, and the console can always stop a job. There is no command line for bound 
 
 ### The candidate source, not adopted
 
-`furnace.CANDIDATE_TOADSTOOL_COMMIT` is `200f4cabb542722424460308875054fba50f04e2` (client blob
-`a8abde9e039847ddda8ad23b34e352f37b688b51`, catalog unchanged). Only the offline wire tests use it, through
+`furnace.CANDIDATE_TOADSTOOL_COMMIT` is `52637a80c2dbf034aa87d09489d5bc973e38fbe5` (client blob
+`4e6cd70213417158d3f75d2400794c4f08fc0962`, catalog unchanged). Only the offline wire tests use it, through
 `AGY_TOADSTOOL_CUTOFF_FIXTURE`. `ToadRemote` still accepts `TOADSTOOL_COMMIT` alone and does not declare the
 cutoff, so a bound submit is refused. Adopting it would need, in order:
 
