@@ -69,6 +69,7 @@ def prepare(output: Path, run_id: str, port: int, mode: str = "direct",
     repo.mkdir(mode=0o700)
     git(repo, "init", "--quiet", "--object-format=sha1", "--template=")
     for filename, body in engineering.files.items():
+        (repo / filename).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         (repo / filename).write_text(body, encoding="utf-8")
     git(repo, "add", "--", *engineering.files)
     git(repo, "commit", "--quiet", "-m", "Pinned synthetic baseline")
@@ -84,6 +85,38 @@ def prepare(output: Path, run_id: str, port: int, mode: str = "direct",
                           "oracle": {"path": str(oracle),
                                      "sha256": hashlib.sha256(oracle.read_bytes()).hexdigest()},
                           "mode": mode, "port": port})
+    manifest.chmod(0o400)
+    return manifest
+
+
+PROJECT_TEST = (
+    "import io\nimport runpy\nimport sys\nimport unittest\nfrom contextlib import redirect_stdout\n\n\n"
+    "class MainTest(unittest.TestCase):\n"
+    "    def test_prefix(self):\n"
+    "        stdin, sys.stdin = sys.stdin, io.StringIO('flash\\n')\n"
+    "        try:\n"
+    "            with redirect_stdout(io.StringIO()) as out:\n"
+    "                runpy.run_path('main.py', run_name='__main__')\n"
+    "        finally:\n"
+    "            sys.stdin = stdin\n"
+    "        self.assertEqual(out.getvalue(), 'RESURRECTIO FLASH\\n')\n"
+)
+
+
+def prepare_joined(output: Path, run_id: str, port: int) -> Path:
+    """The one-run packet's task: NORMALIZE as a graph node with a Furnace job, plus the
+    project's own unittest for that job. The pinned external oracle stays outside the commit."""
+    task = EngineeringFixture(NORMALIZE.objective,
+                              {**NORMALIZE.files, "tests/test_main.py": PROJECT_TEST},
+                              NORMALIZE.cases, NORMALIZE.edit)
+    manifest = prepare(output, run_id, port, "master", task)
+    data = json.loads(manifest.read_bytes())
+    data["read_paths"] = [NORMALIZE.edit]  # the node never reads the project's tests
+    data["graph"] = [{"id": "normalize", "after": [], "objective": NORMALIZE.objective,
+                      "write_paths": [NORMALIZE.edit], "oracle": data["oracle"],
+                      "furnace": "python-tests"}]
+    manifest.chmod(0o600)
+    write_json(manifest, data)
     manifest.chmod(0o400)
     return manifest
 
@@ -115,12 +148,15 @@ def main() -> int:
     parser.add_argument("--id", default="synthetic-smoke-1")
     parser.add_argument("--port", type=int, default=11434)
     parser.add_argument("--furnace", action="store_true", help="create only committed catalog fixtures")
+    parser.add_argument("--joined", action="store_true", help="create the joined graph and Furnace task")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
     try:
         if args.furnace:
             print(json.dumps(prepare_furnace(args.output), sort_keys=True))
+        elif args.joined:
+            print(prepare_joined(args.output, args.id, args.port))
         else:
             print(prepare(args.output, args.id, args.port))
     except (OSError, subprocess.SubprocessError) as exc:
