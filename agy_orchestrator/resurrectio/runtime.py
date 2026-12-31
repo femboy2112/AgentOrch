@@ -20,6 +20,7 @@ from agy_orchestrator.core.agents.ollama_worker import (
     SessionLimits,
     WorkerError,
     Workspace,
+    load_cloud_key,
     run_session,
     tool_specs,
 )
@@ -308,8 +309,10 @@ def check_artifact(journal, info=None):
 
 
 class Run:
-    def __init__(self, journal, admission, cancel):
+    def __init__(self, journal, admission, cancel, *, key_file=None):
         self.journal = journal
+        self.key_file = key_file
+        self.cloud_key = None
         self.admission = admission
         self.stop = lambda: cancel() or journal.cancelled()
         self.root = journal.directory
@@ -333,6 +336,8 @@ class Run:
             if previous in {"admitted", "running", "verifying"}:
                 self.journal.status("interrupted", previous=previous)
             try:
+                if task.route is not None:
+                    self.cloud_key = self._load_key(task)
                 with self.admission.job(deadline, self.stop):
                     self.journal.status("admitted")
                     self._work(task, deadline)
@@ -358,7 +363,7 @@ class Run:
                     self.journal.status("unknown_effect", error=exc.kind)
                 elif exc.kind in {"rate_limited", "overloaded", "unavailable"}:
                     self.journal.status("waiting_for_provider", error=exc.kind)
-                elif exc.kind in {"authorization", "discovery", "model_unavailable", "capability"}:
+                elif exc.kind in {"authorization", "discovery", "model_unavailable", "capability", "tls"}:
                     self.journal.status("blocked", error=exc.kind)
                 else:
                     self.journal.status("failed", error=exc.kind)
@@ -391,6 +396,13 @@ class Run:
             self.journal.record("started", {"expires": expires}, expires=expires)
         remaining = MAX_RUN_SECONDS if expires is None else expires - time.time()
         return task, time.monotonic() + max(0, min(MAX_RUN_SECONDS, remaining))
+
+    def _load_key(self, task):
+        if self.key_file is not None:
+            where = Path(self.key_file).resolve()
+            if where.is_relative_to(task.repository) or where.is_relative_to(self.root.parent):
+                raise Refused("the cloud key file may not be inside the source checkout or run state")
+        return load_cloud_key(self.key_file)
 
     def _check_verifier_environment(self, sandbox, deadline):
         identity = sandbox.environment_identity(deadline, self.stop)
@@ -479,7 +491,8 @@ class Run:
             prompt += ". Writable files: " + ", ".join(sorted(task.writes))
         if repair:
             prompt += "\nThe independent oracle stayed red. Reinspect the current files and repair the task."
-        client = OllamaClient(task.port, cancel=self.stop, admission=self.admission.request)
+        client = OllamaClient(task.port, cancel=self.stop, admission=self.admission.request,
+                              cloud_key=self.cloud_key)
         validator = (lambda answer: len(answer.encode()) <= MAX_CRITIQUE_BYTES) if retain_answer else None
         result = run_session(prompt, router, client=client, tools=tool_specs(writable),
                              limits=WORKER_LIMITS, deadline=deadline, on_event=on_event,

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from agy_orchestrator.core.agents.ollama_worker import MAX_FILE, WorkerError, _parts
+from agy_orchestrator.core.agents.ollama_worker import DIRECT_ROUTE, MAX_FILE, WorkerError, _parts
 
 if TYPE_CHECKING:
     from .graph import Node
@@ -126,6 +126,7 @@ class Task:
     manifest_digest: str
     graph: tuple[Node, ...] = ()
     critique: bool = False
+    route: str | None = None  # None is the loopback daemon
 
     @property
     def paths(self) -> frozenset[str]:
@@ -136,7 +137,8 @@ class Task:
         data = load_json(raw)
         required = {"version", "id", "repository", "commit", "objective", "read_paths",
                     "write_paths", "allow_cloud_source", "oracle"}
-        if not required <= data.keys() or data.keys() - required - {"mode", "port", "graph", "critique"}:
+        if not required <= data.keys() or data.keys() - required - {"mode", "port", "graph", "critique",
+                                                                    "route"}:
             raise Refused("invalid task manifest fields")
         if type(data["version"]) is not int or data["version"] != 1:
             raise Refused("unsupported task manifest version")
@@ -164,6 +166,9 @@ class Task:
             raise Refused("critique must be a boolean")
         if mode not in ("direct", "feedback", "vote", "master") or type(port) is not int or not 1 <= port <= 65535:
             raise Refused("invalid mode or Ollama loopback port")
+        route = data.get("route")
+        if "route" in data and (route != DIRECT_ROUTE or "port" in data):
+            raise Refused(f"route can only be {DIRECT_ROUTE}, which takes no loopback port")
         oracle = _oracle(data["oracle"], repository, paths)
         graph = ()
         if mode == "master":
@@ -174,7 +179,7 @@ class Task:
         elif "graph" in data:
             raise Refused("graph is only supported in master mode")
         return cls(run_id, repository, commit, objective, reads, writes, oracle, mode, port,
-                   digest(canonical(data)), graph, critique)
+                   digest(canonical(data)), graph, critique, route)
 
 
 def _oracle(spec, repository: Path, paths: frozenset[str]) -> Oracle:
