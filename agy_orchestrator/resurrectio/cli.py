@@ -10,6 +10,7 @@ import sqlite3
 import threading
 from pathlib import Path
 
+from .broker import command as broker_command
 from .runtime import Run, check_artifact
 from .sandbox import Sandbox
 from .spec import Refused, Task, regular_bytes
@@ -21,6 +22,9 @@ MAX_QUEUED = 8
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="harness resurrectio")
     parser.add_argument("--state-dir", required=True, type=Path, help="absolute private durable state directory")
+    parser.add_argument("--ollama-key-file", type=Path,
+                        help="0600 file with an ollama.com key, for a manifest whose route is direct; "
+                             "without it OLLAMA_API_KEY is read")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, help_text in (("run", "run a pinned manifest"), ("queue", "enqueue a pinned manifest")):
         command = commands.add_parser(name, help=help_text)
@@ -30,6 +34,10 @@ def main(argv=None):
         child.add_argument("id")
         if command == "status":
             child.add_argument("--events", action="store_true")
+    broker = commands.add_parser("broker", help="operator broker for a graph node's Furnace job")
+    broker.add_argument("action", choices=("step", "cancel", "revoke"))
+    broker.add_argument("--grant", required=True, type=Path, help="private operator job grant")
+    broker.add_argument("id", nargs="?")
     commands.add_parser("doctor", help="probe local kernel isolation without inference")
     commands.add_parser("work", help="process one queued job in submission order")
     clear = commands.add_parser("clear-inference", help="clear abandoned inference after checking the daemon")
@@ -54,6 +62,10 @@ def main(argv=None):
                     return 1
                 print(json.dumps(info, sort_keys=True))
             return 0
+        if args.command == "broker":
+            code, result = broker_command(state, args.action, args.grant, args.id)
+            print(json.dumps(result, sort_keys=True))
+            return code
         manifest = None
         if args.command in {"run", "queue"}:
             manifest = regular_bytes(args.manifest, 65536)
@@ -91,7 +103,8 @@ def main(argv=None):
                     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
         try:
             with Journal(state, run_id, create=manifest is not None) as journal:
-                info = Run(journal, admission, interrupted.is_set).execute(manifest)
+                info = Run(journal, admission, interrupted.is_set,
+                           key_file=args.ollama_key_file).execute(manifest)
         finally:
             for sig, handler in handlers.items():
                 signal.signal(sig, handler)

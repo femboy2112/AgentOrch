@@ -1,0 +1,623 @@
+"""The joined path: graph node, typed proposal, operator broker, one Furnace send, pinned oracle.
+
+Fixtures only: a loopback model daemon and a stand-in for the Furnace wire. The one test that drives
+the candidate ToadstoolOS client and server runs over their own fake pipes when its checkout is named."""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import tempfile
+import time
+import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from test_resurrectio_furnace import PRINCIPAL, FakeRemote
+from test_resurrectio_runtime import Daemon, write
+
+from agy_orchestrator.execution import furnace, furnace_handoff
+from agy_orchestrator.resurrectio import broker, cli, runtime
+from agy_orchestrator.resurrectio.joined import INTENT, PROPOSAL, SETTLED
+from agy_orchestrator.resurrectio.runtime import Run
+from agy_orchestrator.resurrectio.spec import Refused, Task, digest
+from agy_orchestrator.resurrectio.state import Admission, Journal, private_dir
+from scripts.resurrectio_fixture import git, write_json
+
+BASE = b'print("A old")\n'
+GOOD = b'print("A ready")\n'
+WRONG = b'print("A wrong")\n'
+ALSO_WRONG = b'print("A still wrong")\n'
+RUN = "joined"
+
+
+def attempt(content, previous=BASE):
+    """One model session: a write and then an answer that claims success."""
+    return [[write(content, previous, "a.py")], None]
+
+
+class Wire:
+    """The Furnace side as the adapter sees it: a job exists only once a send placed it."""
+
+    supports_admission_cutoff = True
+
+    def __init__(self, *, finishes="SUCCEEDED"):
+        self.jobs, self.calls, self.finishes = {}, [], finishes
+        self.mutation, self.log = {}, b"\nRan 1 test in 0.001s\n\nOK\n"
+        self.duplicate_submit = self.lose_submit = False
+        self.on = {}
+
+    def verbs(self, name):
+        return [call for call in self.calls if call[0] == name]
+
+    def _line(self, job):
+        state = self.jobs.get(job)
+        if state is None:
+            return 1, f"UNKNOWN (NO_RECORD)  {job}\n".encode()
+        reason = " (EXIT)" if state == "FAILED" else ""
+        return int(state == "FAILED"), f"{state}{reason}  {job}\n".encode()
+
+    def __call__(self, args):
+        self.calls.append(args)
+        verb = args[0]
+        self.on.get(verb, lambda _args: None)(args)
+        if verb == "doctor":
+            return 0, furnace.encode({"caller": {"principal": PRINCIPAL, "role": "job"},
+                                     "catalog_sha256": furnace.CATALOG_SHA256, "enforce": True})
+        if verb == "ready":
+            return 0, b"ANSWER  YES  for catalog\n"
+        if verb == "submit":
+            job = args[args.index("--job-id") + 1]
+            self.jobs[job] = self.finishes
+            self.on.get("placed", lambda _args: None)(args)
+            if self.lose_submit:
+                raise subprocess.TimeoutExpired("fake scoped send", 1)
+            code, line = self._line(job)
+            return code, line * (2 if self.duplicate_submit else 1)
+        job = args[1]
+        if verb == "cancel":
+            self.jobs[job] = "CANCELED"
+        if verb == "collect":
+            results = Path(args[args.index("--out") + 1])
+            state_dir = results.parent
+            op = SimpleNamespace(state_dir=state_dir, job_id=job, recipe="python-unittest",
+                                 params=(("testdir", "tests"),),
+                                 spec=lambda source: {"schema": 1, "job_id": job, "recipe": "python-unittest",
+                                                      "params": {"testdir": "tests"}, "source": source,
+                                                      "wall_seconds": 60})
+            receipt = FakeRemote(op)
+            receipt.state, receipt.mutation, receipt.log = self.jobs[job], self.mutation, self.log
+            receipt.reason = "EXIT" if self.jobs[job] == "FAILED" else None
+            receipt.write_receipt(results / job)
+            self.on.get("collected", lambda _args: None)(args)
+            return 0, b"COLLECTED\n"
+        return self._line(job)
+
+
+class Joined(unittest.TestCase):
+    def setUp(self):
+        self.fixture()
+
+    def fixture(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = self.root = Path(temporary.name).resolve()
+        self.state = private_dir(root / "state")
+        self.furnace_state = root / "furnace-state"
+        self.admission = Admission(root / "admission")
+        self.repo = root / "source"
+        (self.repo / "tests").mkdir(parents=True)
+        git(self.repo, "init", "--quiet", "--object-format=sha1", "--template=")
+        (self.repo / "a.py").write_bytes(BASE)
+        (self.repo / "source.txt").write_text("reviewed\n")
+        (self.repo / "tests/test_smoke.py").write_text(
+            "import unittest\n\n\nclass Smoke(unittest.TestCase):\n"
+            "    def test_synthetic(self):\n        self.assertEqual(2 + 2, 4)\n")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-qm", "Synthetic joined baseline")
+        self.commit = git(self.repo, "rev-parse", "HEAD")
+        oracle = root / "oracle.json"
+        write_json(oracle, {"version": 1, "entrypoint": "a.py", "cases": [
+            {"stdin": word, "stdout": "A ready\n"} for word in ("first\n", "second\n")]})
+        self.oracle = {"path": str(oracle), "sha256": digest(oracle.read_bytes())}
+
+    def manifest(self, port, **node):
+        node = {"id": "a", "after": [], "objective": "Make a.py print the ready line",
+                "write_paths": ["a.py"], "oracle": self.oracle, "furnace": "python-tests", **node}
+        return json.dumps({
+            "version": 1, "id": RUN, "repository": str(self.repo), "commit": self.commit,
+            "objective": "Finish the reviewed graph", "read_paths": ["a.py"], "write_paths": ["a.py"],
+            "allow_cloud_source": True, "oracle": self.oracle, "mode": "master", "port": port,
+            "graph": [node]}).encode()
+
+    def grant(self, **changes):
+        fields = {"schema": 1, "grant_id": "grant-one", "principal": "controller", "campaign": "campaign",
+                  "furnace_principal": PRINCIPAL, "client_checkout": str(self.root / "client"),
+                  "state_dir": str(self.furnace_state), "repository": str(self.repo), "commit": self.commit,
+                  "profile": "python-tests", "count": 2, "expires_at": int(time.time()) + 300, **changes}
+        return broker.JobGrant.parse(json.dumps(fields).encode())
+
+    def graph(self, daemon=None):
+        raw = None if daemon is None else self.manifest(daemon.server.server_port)
+        with Journal(self.state, RUN, create=True) as journal:
+            Run(journal, self.admission, lambda: False).execute(raw)
+            return journal.inspect(events=True)
+
+    def step(self, wire, grant, **kwargs):
+        return broker.step(self.state, RUN, grant, principal="controller", client=wire, **kwargs)
+
+    def cancel(self, wire, grant):
+        return broker.cancel(self.state, RUN, grant, principal="controller", client=wire)
+
+    def checkpoint(self, key):
+        with Journal(self.state, RUN) as journal:
+            return journal.get(key)
+
+    def assert_waiting(self, view, attempt_number=1):
+        self.assertEqual((view["status"], view["detail"].get("attempt"), view["artifact"]),
+                         ("waiting_for_broker", attempt_number, None), view)
+
+    def assert_nothing_sent(self, wire):
+        self.assertEqual((wire.verbs("submit"), wire.jobs), ([], {}))
+
+
+class JoinedPathTests(Joined):
+    def test_green_is_proposed_granted_recorded_sent_once_and_accepted_by_the_oracle(self):
+        wire, grant = Wire(), self.grant(count=1)
+        seen = {}
+
+        def before_the_bytes_leave(args):
+            job = args[args.index("--job-id") + 1]
+            seen["intent"] = self.checkpoint(INTENT.format("a", 1))["operation"]["job_id"] == job
+            seen["adapter"] = json.loads((self.furnace_state / f"{job}.json").read_text())["reason"]
+            seen["handoff"] = (self.furnace_state / "handoffs" / f"{job}.json").is_file()
+
+        wire.on["submit"] = before_the_bytes_leave
+        with Daemon(attempt(GOOD)) as daemon:
+            view = self.graph(daemon)
+            self.assert_waiting(view)
+            self.assert_nothing_sent(wire)
+            proposal = self.checkpoint(PROPOSAL.format("a", 1))
+            self.assertEqual((proposal["profile"], proposal["base_commit"], proposal["files"]),
+                             ("python-tests", self.commit, {"a.py": GOOD.decode()}))
+            self.assertEqual(self.step(wire, grant)["status"], "settled")
+            view = self.graph()
+        self.assertEqual(view["status"], "review_required", view)
+        self.assertEqual(seen, {"intent": True, "adapter": "send_intent_persisted", "handoff": True})
+        self.assertEqual(len(wire.verbs("submit")), 1)
+        run = self.state / RUN
+        self.assertEqual((run / "artifact/a.py").read_bytes(), GOOD)
+        self.assertEqual((self.repo / "a.py").read_bytes(), BASE)
+        receipt = json.loads((run / "receipt.json").read_text())
+        node = receipt["candidate"]["nodes"]["a"]
+        self.assertEqual((node["status"], node["furnace"]["job_status"], receipt["model"]["route"]),
+                         ("verified", "collected_review_required", "loopback"))
+        # The sent commit is the pinned base with exactly the proposed file, and nothing else moved.
+        sent = run / "candidate-a-1"
+        self.assertEqual(node["furnace"]["commit"], git(sent, "rev-parse", "refs/heads/candidate"))
+        self.assertEqual(git(sent, "diff", "--name-only", self.commit, node["furnace"]["commit"]), "a.py")
+        self.assertEqual(git(sent, "show", node["furnace"]["commit"] + ":a.py"), GOOD.decode().strip())
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), self.commit)
+
+    def test_red_job_runs_the_oracle_rejects_the_graph_repairs_and_does_not_finish(self):
+        wire, grant = Wire(), self.grant()
+        with Daemon(attempt(WRONG) + attempt(ALSO_WRONG, WRONG)) as daemon:
+            self.assert_waiting(self.graph(daemon))
+            self.assertEqual(self.step(wire, grant)["job"], "collected_review_required")
+            self.assert_waiting(self.graph(), 2)  # rejected: a second session ran and proposed again
+            self.assertIn("oracle stayed red", json.dumps(daemon.requests[2]["messages"]))
+            self.assertEqual(self.step(wire, grant)["job"], "collected_review_required")
+            view = self.graph()
+        self.assertEqual((view["status"], view["detail"], view["artifact"]),
+                         ("failed", {"error": "graph_node_not_independently_verified"}, None), view)
+        node = next(e["detail"] for e in view["events"] if e["kind"] == "graph_node")
+        self.assertEqual((node["status"], node["error"], node["furnace"]["job_status"]),
+                         ("failed", "oracle_rejected", "collected_review_required"))
+        self.assertEqual(len({job for job in wire.jobs}), 2)
+        self.assertEqual(len(wire.verbs("submit")), 2)
+        self.assertFalse((self.state / RUN / "artifact").exists())
+
+    def test_a_rejected_first_attempt_can_be_repaired_to_green(self):
+        wire, grant = Wire(), self.grant()
+        with Daemon(attempt(WRONG) + attempt(GOOD, WRONG)) as daemon:
+            self.graph(daemon)
+            self.step(wire, grant)
+            self.assert_waiting(self.graph(), 2)
+            self.step(wire, grant)
+            view = self.graph()
+        self.assertEqual(view["status"], "review_required", view)
+        self.assertEqual((self.state / RUN / "artifact/a.py").read_bytes(), GOOD)
+
+    def test_a_failed_job_is_repaired_and_an_unchanged_repair_is_not_sent(self):
+        wire, grant = Wire(finishes="FAILED"), self.grant()
+        with Daemon(attempt(GOOD) + [None]) as daemon:
+            self.graph(daemon)
+            self.assertEqual(self.step(wire, grant)["job"], "task_failed")
+            view = self.graph()
+        node = next(e["detail"] for e in view["events"] if e["kind"] == "graph_node")
+        self.assertEqual((view["status"], node["error"]), ("failed", "no_change"), view)
+        self.assertEqual(len(wire.verbs("submit")), 1)
+
+    def test_the_grant_count_bounds_the_sends(self):
+        wire, grant = Wire(), self.grant(count=1)
+        with Daemon(attempt(WRONG) + attempt(GOOD, WRONG)) as daemon:
+            self.graph(daemon)
+            self.step(wire, grant)
+            self.assert_waiting(self.graph(), 2)
+        with self.assertRaisesRegex(Refused, "count is exhausted"):
+            self.step(wire, grant)
+        with self.assertRaisesRegex(Refused, "different grant already used this grant ID"):
+            self.step(wire, self.grant(count=2))
+        self.assertEqual(len(wire.verbs("submit")), 1)
+        self.assertFalse((self.state / RUN / "artifact").exists())
+
+    def proposed(self, content=GOOD):
+        with Daemon(attempt(content)) as daemon:
+            self.assert_waiting(self.graph(daemon))
+            self.requests = daemon.requests
+
+    def test_a_grant_for_anything_else_sends_nothing(self):
+        self.proposed()
+        wire = Wire()
+        other = self.root / "other"
+        other.mkdir()
+        for changes, reason in (({"commit": "b" * 40}, "another commit"),
+                                ({"repository": str(other)}, "another repository"),
+                                ({"principal": "someone"}, "wrong principal")):
+            with self.subTest(reason=reason), self.assertRaisesRegex(Refused, reason):
+                self.step(wire, self.grant(**changes))
+        with self.assertRaisesRegex(Refused, "invalid job grant scope"):
+            self.grant(profile="interactive-shell")
+        with self.assertRaisesRegex(furnace.FurnaceError, "furnace_principal_changed"):
+            self.step(wire, self.grant(furnace_principal="0" * 16))
+        with self.assertRaisesRegex(Refused, "separate from run state"):
+            self.step(wire, self.grant(state_dir=str(self.state / "inside")))
+        self.assert_nothing_sent(wire)
+
+    def test_a_proposal_changed_after_the_node_wrote_it_is_refused(self):
+        self.proposed()
+        wire, grant = Wire(), self.grant()
+        key = PROPOSAL.format("a", 1)
+        record = self.checkpoint(key)
+        for change, reason in (
+            ({"files": {"a.py": WRONG.decode()}}, "own tree digest"),
+            ({"files": {"tests/test_smoke.py": "x"}}, "outside the task's grant"),
+            ({"profile": "other"}, "outside the task's grant"),
+            ({"base_commit": "b" * 40}, "outside the task's grant"),
+            ({"command": "sh"}, "outside the task's grant"),
+        ):
+            with Journal(self.state, RUN) as journal:
+                journal.record("tamper", {}, **{key: {**record, **change}})
+            with self.subTest(change=sorted(change)), self.assertRaisesRegex(Refused, reason):
+                self.step(wire, grant)
+        self.assert_nothing_sent(wire)
+
+    def test_revoke_before_the_send_and_at_the_last_check_sends_nothing(self):
+        self.proposed()
+        grant, wire = self.grant(), Wire()
+        wire.on["ready"] = lambda _args: broker.revoke(grant, principal="controller")
+        with self.assertRaisesRegex(Refused, "revoked"):
+            self.step(wire, grant)
+        self.assertEqual([call[0] for call in wire.calls], ["doctor", "ready"])
+        self.assertEqual(list(self.furnace_state.glob("*.json")), [])  # no send intent either
+        wire.on.clear()
+        with self.assertRaisesRegex(Refused, "revoked"):
+            self.step(wire, grant)
+        self.assert_nothing_sent(wire)
+
+    def test_revoke_after_the_send_still_reads_back_but_allows_no_repair_send(self):
+        wire, grant = Wire(finishes="RUNNING"), self.grant()
+        with Daemon(attempt(WRONG) + attempt(GOOD, WRONG)) as daemon:
+            self.graph(daemon)
+            self.assertEqual(self.step(wire, grant)["status"], "waiting")
+            broker.revoke(grant, principal="controller")
+            wire.jobs = dict.fromkeys(wire.jobs, "SUCCEEDED")
+            self.assertEqual(self.step(wire, grant)["status"], "settled")
+            self.assert_waiting(self.graph(), 2)
+        with self.assertRaisesRegex(Refused, "revoked"):
+            self.step(wire, grant)
+        self.assertEqual(len(wire.verbs("submit")), 1)
+
+    def test_expiry_stops_a_send_but_not_the_reading_back_of_one(self):
+        self.proposed()
+        wire = Wire(finishes="RUNNING")
+        with self.assertRaisesRegex(Refused, "expired"):
+            self.step(wire, self.grant(expires_at=int(time.time()) - 1))
+        self.assert_nothing_sent(wire)
+        grant = self.grant(expires_at=int(time.time()) + 60)
+        self.assertEqual(self.step(wire, grant)["status"], "waiting")
+        wire.jobs = dict.fromkeys(wire.jobs, "SUCCEEDED")
+        with patch.object(time, "time", return_value=grant.expires_at + 30):
+            self.assertEqual(self.step(wire, grant)["job"], "collected_review_required")
+        self.assertEqual(self.graph()["status"], "review_required")
+        self.assertEqual(len(wire.verbs("submit")), 1)
+
+    def test_nothing_is_sent_once_the_run_can_no_longer_judge_it(self):
+        self.proposed()
+        wire = Wire()
+        with patch.object(time, "time", return_value=time.time() + runtime.MAX_RUN_SECONDS + 1), \
+                self.assertRaisesRegex(Refused, "run deadline has passed"):
+            self.step(wire, self.grant(expires_at=int(time.time()) + 3000))
+        self.assert_nothing_sent(wire)
+
+    def test_cancel_before_the_send_settles_without_one_and_the_node_is_not_repaired(self):
+        self.proposed()
+        wire, grant = Wire(), self.grant()
+        self.assertEqual(self.cancel(wire, grant)["job"], "cancelled")
+        self.assertEqual(self.step(wire, grant)["job"], "cancelled")
+        view = self.graph()
+        node = next(e["detail"] for e in view["events"] if e["kind"] == "graph_node")
+        self.assertEqual((view["status"], node["error"]), ("failed", "furnace_job_not_usable"), view)
+        self.assertEqual(wire.calls, [])
+
+    def test_a_cancelled_run_sends_nothing_and_its_sent_job_can_still_be_cancelled(self):
+        self.proposed()
+        with Journal(self.state, RUN) as journal:
+            journal.cancel()
+        wire = Wire()
+        with self.assertRaisesRegex(Refused, "cancelled"):
+            self.step(wire, self.grant())
+        self.assert_nothing_sent(wire)
+
+        self.fixture()
+        self.proposed()
+        wire, grant = Wire(finishes="RUNNING"), self.grant(expires_at=int(time.time()) + 60)
+        self.step(wire, grant)
+        with Journal(self.state, RUN) as journal:
+            journal.cancel()
+        with patch.object(time, "time", return_value=grant.expires_at + 5):  # needs the cancel permit
+            self.assertEqual(self.cancel(wire, grant)["job"], "cancelled")
+        self.assertEqual(wire.verbs("cancel"), [("cancel", next(iter(wire.jobs)))])
+        self.assertEqual(self.graph()["status"], "cancelled")
+
+    def test_a_forged_receipt_is_never_accepted(self):
+        for mutation in ({"source": {"commit": "b" * 40}}, {"principal": "0" * 16},
+                         {"recipe": "smoke-c"}, {"spec_sha256": "0" * 64}):
+            with self.subTest(mutation=sorted(mutation)):
+                self.fixture()
+                self.proposed()
+                wire = Wire()
+                wire.mutation = mutation
+                self.assertEqual(self.step(wire, self.grant())["job"], "collection_mismatch")
+                view = self.graph()
+                self.assertEqual((view["status"], view["artifact"]), ("failed", None), view)
+
+    def test_a_receipt_changed_after_settlement_stops_the_graph(self):
+        self.proposed()
+        wire = Wire()
+        self.step(wire, self.grant())
+        receipt = self.furnace_state / "results" / next(iter(wire.jobs)) / "receipt.json"
+        changed = json.loads(receipt.read_text())
+        receipt.write_bytes(furnace.encode({**changed, "note": "added later"}))
+        view = self.graph()
+        self.assertEqual((view["status"], view["artifact"]), ("unknown_effect", None), view)
+
+    def test_a_settlement_naming_another_commit_or_an_unsent_green_is_refused(self):
+        self.proposed()
+        wire = Wire()
+        self.step(wire, self.grant())
+        key = SETTLED.format("a", 1)
+        settled = self.checkpoint(key)
+        for change in ({"commit": "b" * 40}, {"operation_id": "0" * 32}, {"receipt_sha256": "0" * 64}):
+            with Journal(self.state, RUN) as journal:
+                journal.record("tamper", {}, **{key: {**settled, **change}})
+            with self.subTest(change=sorted(change)):
+                view = self.graph()
+                self.assertEqual((view["status"], view["artifact"]), ("unknown_effect", None), view)
+
+    def test_a_duplicated_or_lost_reply_and_a_repeated_step_send_once(self):
+        for mode in ("duplicate_submit", "lose_submit"):
+            with self.subTest(mode=mode):
+                self.fixture()
+                self.proposed()
+                wire, grant = Wire(finishes="RUNNING"), self.grant()
+                setattr(wire, mode, True)
+                self.assertEqual(self.step(wire, grant)["job"], "running")
+                self.assertEqual(self.step(wire, grant)["status"], "waiting")
+                self.assert_waiting(self.graph())
+                wire.jobs = dict.fromkeys(wire.jobs, "SUCCEEDED")
+                self.assertEqual(self.step(wire, grant)["status"], "settled")
+                calls = list(wire.calls)
+                self.assertEqual(self.step(wire, grant)["status"], "settled")
+                self.assertEqual(wire.calls, calls)
+                self.assertEqual(self.graph()["status"], "review_required")
+                self.assertEqual(len(wire.verbs("submit")), 1)
+
+    def test_a_held_run_or_grant_state_is_busy_and_not_a_second_send(self):
+        from agy_orchestrator.resurrectio.state import Backpressure, lock
+
+        self.proposed()
+        wire, grant = Wire(), self.grant()
+        private_dir(self.furnace_state)
+        for path in (self.state / RUN / "run.lock", self.furnace_state / "broker.lock"):
+            with self.subTest(path=path.name), lock(path) as held, self.assertRaises(Backpressure):
+                self.assertTrue(held)
+                self.step(wire, grant)
+        self.assert_nothing_sent(wire)
+
+    def test_the_model_sees_no_grant_path_or_job_and_names_no_profile(self):
+        wire, grant = Wire(), self.grant()
+        self.proposed()
+        self.step(wire, grant)
+        seen = json.dumps(self.requests)
+        for secret in (PRINCIPAL, "grant-one", str(self.furnace_state), str(self.root / "client"),
+                       next(iter(wire.jobs)), "python-tests", "python-unittest", "toad-remote"):
+            self.assertNotIn(secret, seen)
+        self.assertEqual({tool["function"]["name"] for request in self.requests for tool in request["tools"]},
+                         {"list_files", "read_file", "write_file"})
+        for profile in ("shell", ["python-tests"], None):
+            with self.subTest(profile=profile), self.assertRaisesRegex(Refused, "outside the catalogue"):
+                Task.parse(self.manifest(11434, furnace=profile))
+
+    def test_the_command_line_uses_the_os_account_and_the_pinned_client(self):
+        self.proposed()
+        path = self.root / "grant.json"
+        account = broker.principal_name()
+
+        def command(*argv):
+            out = StringIO()
+            with redirect_stdout(out):
+                code = cli.main(["--state-dir", str(self.state), "broker", *argv, "--grant", str(path)])
+            return code, json.loads(out.getvalue())
+
+        fields = {"schema": 1, "grant_id": "grant-cli", "principal": account, "campaign": "campaign",
+                  "furnace_principal": PRINCIPAL, "client_checkout": str(self.root / "client"),
+                  "state_dir": str(self.furnace_state), "repository": str(self.repo), "commit": self.commit,
+                  "profile": "python-tests", "count": 1, "expires_at": int(time.time()) + 300}
+        path.write_text(json.dumps(fields))
+        path.chmod(0o644)
+        self.assertEqual(command("step", RUN)[1]["error"], "the job grant must be private to the operator")
+        path.chmod(0o600)
+        # No reviewed checkout is at that path: the pinned client is what would be used, and it is absent.
+        code, result = command("step", RUN)
+        self.assertEqual((code, result["status"]), (1, "blocked"), result)
+        self.assertEqual(command("revoke"), (0, {"status": "revoked", "grant_id": "grant-cli"}))
+        path.write_text(json.dumps({**fields, "principal": "somebody-else"}))
+        self.assertEqual(command("step", RUN)[1]["error"], "wrong principal for this grant")
+
+
+class Crash(BaseException):
+    """The process dies here. Nothing in the runtime may catch it."""
+
+
+class FakeSandbox:
+    """The crash sweep is about durability; the kernel verifier has its own tests above."""
+
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    def probe(self, **_kwargs):
+        pass
+
+    def environment_identity(self, *_args):
+        return "e" * 64
+
+    def verify(self, tree, oracle, deadline, cancel):
+        return {"recipe": "fixture", "oracle_sha256": oracle.sha256, "cases": [],
+                "green": (tree / "a.py").read_bytes() == GOOD}
+
+
+class CrashTests(Joined):
+    def setUp(self):
+        pass  # one fresh fixture for each crash point
+
+    def drive(self, crash_at):
+        """Die after the Nth durable effect, then restart the graph and broker until nothing moves."""
+        self.fixture()
+        wire, grant = Wire(), self.grant(count=1)
+        passed = []
+
+        def after(label, function):
+            def wrapped(*args, **kwargs):
+                result = function(*args, **kwargs)
+                passed.append(label(args) if callable(label) else label)
+                if len(passed) == crash_at:
+                    raise Crash(passed[-1])
+                return result
+            return wrapped
+
+        wire.on["placed"] = after("server placed the job", lambda _args: None)
+        wire.on["collected"] = after("receipt collected", lambda _args: None)
+        view, job = None, None
+        with Daemon(attempt(GOOD)) as daemon, \
+                patch.object(runtime, "Sandbox", FakeSandbox), \
+                patch.object(Journal, "record", after(lambda a: "journal " + a[1], Journal.record)), \
+                patch.object(Journal, "promote", after("promotion", Journal.promote)), \
+                patch.object(runtime, "atomic_write", after("run file", runtime.atomic_write)), \
+                patch.object(furnace, "save_record", after("adapter record", furnace.save_record)), \
+                patch.object(furnace_handoff, "save_record",
+                             after("handoff record", furnace_handoff.save_record)):
+            for _ in range(6):
+                try:
+                    view = self.graph(daemon)
+                    if view["status"] != "waiting_for_broker":
+                        break
+                    job = self.step(wire, grant)
+                except Crash:
+                    continue
+        return passed, view, job, len(wire.verbs("submit"))
+
+    def test_a_crash_after_any_durable_step_never_sends_twice(self):
+        total = self.drive(0)
+        self.assertEqual((total[1]["status"], total[3]), ("review_required", 1))
+        labels = total[0]
+        # The sweep is only worth something if it passes every kind of durable step.
+        for needed in ("journal furnace_proposal", "journal furnace_intent", "journal furnace_settled",
+                       "journal graph_node", "journal verification", "handoff record", "adapter record",
+                       "server placed the job", "receipt collected", "run file", "promotion"):
+            self.assertIn(needed, labels)
+        stopped = {}
+        for point in range(1, len(labels) + 1):
+            passed, view, job, sends = self.drive(point)
+            crashed = passed[point - 1]
+            with self.subTest(point=point, after=crashed):
+                self.assertLessEqual(sends, 1)
+                if view["status"] == "review_required":
+                    self.assertEqual(sends, 1)
+                    continue
+                # Two honest stops, both with nothing sent: a model turn whose end is unknown, and a
+                # send record that died before the send, which only an operator may reconcile.
+                stopped[point] = (view["status"], crashed)
+                self.assertEqual(sends, 0)
+                if view["status"] == "waiting_for_broker":
+                    self.assertEqual((job["job"], job["reason"]), ("unknown_effect", "NO_RECORD"))
+                else:
+                    self.assertEqual(view["status"], "unknown_effect")
+                    self.assertLess(point, labels.index("journal furnace_proposal") + 1)
+        unsent = [after for status, after in stopped.values() if status == "waiting_for_broker"]
+        self.assertEqual(unsent, ["adapter record"])  # exactly the window between send intent and send
+
+
+@unittest.skipUnless(os.getenv("AGY_TOADSTOOL_CUTOFF_FIXTURE"), "requires exact proposed cutoff fixture")
+class CandidateWireTests(Joined):
+    def test_joined_red_then_green_over_the_candidate_client_and_server(self):
+        checkout = Path(os.environ["AGY_TOADSTOOL_CUTOFF_FIXTURE"]).resolve()
+        self.assertEqual(furnace.git(checkout, "rev-parse", "HEAD").decode().strip(),
+                         furnace.CANDIDATE_TOADSTOOL_COMMIT)
+        self.assertEqual(furnace.git(checkout, "status", "--porcelain", "--untracked-files=all"), b"")
+        spec = importlib.util.spec_from_file_location("furnace_upstream_loopback",
+                                                      checkout / "tests/test_furnace_loopback.py")
+        upstream = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(upstream)
+        case = self
+
+        class Over(upstream.OwnershipLoopbackTests):
+            def test_wire(self):
+                calls, lost = [], []
+
+                def client(args):
+                    lose = "submit" if args[0] == "submit" and not lost else "none"
+                    lost.extend([1] if lose == "submit" else [])
+                    code, stdout, stderr, sent = self.by(self.ALICE, *args, lose=lose)
+                    calls.extend(sent)
+                    return code, (stdout + stderr).encode()
+
+                client.supports_admission_cutoff = True
+                grant = case.grant(furnace_principal=self.ALICE, client_checkout=str(checkout))
+
+                def settle_step():
+                    result = case.step(client, grant)
+                    if result["status"] != "settled":
+                        self.settle(result["operation_id"], "SUCCEEDED")
+                        result = case.step(client, grant)
+                    case.assertEqual(result["job"], "collected_review_required", result)
+
+                with Daemon(attempt(WRONG) + attempt(GOOD, WRONG)) as daemon:
+                    case.assert_waiting(case.graph(daemon))
+                    settle_step()
+                    case.assert_waiting(case.graph(), 2)
+                    settle_step()
+                    view = case.graph()
+                case.assertEqual(view["status"], "review_required", view)
+                case.assertEqual((calls.count("submit"), len(self.launches())), (2, 2))
+
+        result = Over("test_wire").run(unittest.TestResult())
+        self.assertEqual(result.errors + result.failures + result.skipped, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

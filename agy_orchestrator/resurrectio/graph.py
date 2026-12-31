@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from .joined import PROFILES, run_furnace_node
 from .spec import NAME, Oracle, Refused, _paths, tree_digest
 from .state import Cancelled, Uncertain
 
@@ -18,6 +19,7 @@ class Node:
     reads: frozenset[str]
     writes: frozenset[str]
     oracle: Oracle
+    furnace: str | None = None  # a catalogued profile: the node's candidate needs a Furnace job
 
 
 def parse_graph(value, task_reads, task_writes, parse_oracle) -> tuple[Node, ...]:
@@ -26,7 +28,7 @@ def parse_graph(value, task_reads, task_writes, parse_oracle) -> tuple[Node, ...
     pending = {}
     assigned = set()
     for raw in value:
-        if not isinstance(raw, dict) or set(raw) != NODE_FIELDS:
+        if not isinstance(raw, dict) or set(raw) - {"furnace"} != NODE_FIELDS:
             raise Refused("invalid graph node fields")
         name, after, objective = raw["id"], raw["after"], raw["objective"]
         if not isinstance(name, str) or not NAME.fullmatch(name) or name in pending:
@@ -37,10 +39,13 @@ def parse_graph(value, task_reads, task_writes, parse_oracle) -> tuple[Node, ...
             raise Refused("invalid graph dependencies")
         if not isinstance(objective, str) or not objective.strip() or len(objective.encode()) > 4096:
             raise Refused("missing or oversized graph objective")
+        profile = raw.get("furnace")
+        if "furnace" in raw and (not isinstance(profile, str) or profile not in PROFILES):
+            raise Refused("graph node names a Furnace profile outside the catalogue")
         writes = _paths(raw["write_paths"])
         if not writes <= task_writes or assigned & writes:
             raise Refused("graph writes must be disjoint and inside the task grant")
-        pending[name] = (tuple(sorted(after)), objective, writes, raw["oracle"])
+        pending[name] = (tuple(sorted(after)), objective, writes, raw["oracle"], profile)
         assigned.update(writes)
     if assigned != task_writes:
         raise Refused("graph nodes must cover the task write grant")
@@ -54,13 +59,13 @@ def parse_graph(value, task_reads, task_writes, parse_oracle) -> tuple[Node, ...
         if not ready:
             raise Refused("graph has a dependency cycle")
         for name in sorted(ready):
-            after, objective, writes, raw_oracle = pending.pop(name)
+            after, objective, writes, raw_oracle, profile = pending.pop(name)
             inherited = frozenset(path for dep in after for path in dependency_writes[dep])
             reads = (task_reads - task_writes) | (task_reads & (inherited | writes))
             oracle = parse_oracle(raw_oracle)
             if oracle.entrypoint not in reads | writes:
                 raise Refused("graph oracle entrypoint is outside the node scope")
-            ordered.append(Node(name, after, objective, reads, writes, oracle))
+            ordered.append(Node(name, after, objective, reads, writes, oracle, profile))
             dependency_writes[name] = inherited | writes
     return tuple(ordered)
 
@@ -80,6 +85,8 @@ def _run_node(run, task, node, merged, sandbox, deadline):
     if baseline["green"]:
         return {**baseline, "baseline_green": True, "status": "failed", "green": False,
                 "error": "node_oracle_green_on_baseline"}, {}
+    if node.furnace is not None:
+        return run_furnace_node(run, task, scope, node, merged, initial, sandbox, deadline, baseline)
 
     name = f"graph-node-{node.id}"
     if not (run.root / name).exists():
@@ -114,6 +121,8 @@ def run_graph(run, task, base, sandbox, deadline):
             receipt = {"status": "blocked", "green": False, "blocked_by": blocked}
         else:
             receipt, changes = _run_node(run, task, node, merged, sandbox, deadline)
+            if receipt is None:  # waiting for the broker; a later resume continues here
+                return
             merged.update(changes)
         nodes[node.id] = receipt
         checkpoint = f"graph-result-{node.id}"
