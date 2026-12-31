@@ -151,8 +151,15 @@ to the earlier source. This source has no live Flash result.
 The comparable short-path Mint legacy baseline `8512bc470a6c3f5c67c66939631f76a2068fc14a`
 had 2,578 passes, three skips, eight xfails and two failures. The failures were Telegram tracking and
 legacy worker preexec. The older long-path attempt also exceeded the Unix socket pathname limit.
-The controller retained both records and the interrupted broad candidate comparison. The HEPHAESTUS
-controller checkpoint holds the new full comparison status and the exact invocation.
+The controller retained both records and the interrupted comparisons. The completed comparison on
+exact `fff8b390338b8cbfdb2cb08f0abd155a15a9111a` used the same short paths and isolated environment.
+It recorded 2,645 passes, three skips, eight xfails, 31 passing subtests and one failure
+in 373.84 s. The sole failure was the same legacy worker preexec assertion at
+`tests/test_worker_death_cascade.py:124`. The baseline Telegram failure did not recur in this run.
+The strict source qualified with this inherited legacy failure still open. This comparison only
+covers the exercised Mint setup. Baseline log SHA-256
+`69df251540fa99d9eca7de9514798de168c61f2eff65969a0200e84f9966be73`.
+Candidate log SHA-256 `4c26a6e0a99edcdda58e3b57f7c7bd02aa92d696957469e98d4b4c55328f342b`.
 
 The synthetic patch also went through the local Furnace pipe fixture on the separate integration branch.
 The original red and green IDs each recovered once after a deliberately lost submit response. Red finished
