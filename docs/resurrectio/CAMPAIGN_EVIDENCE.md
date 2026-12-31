@@ -158,3 +158,13 @@ The synthetic patch also went through the local Furnace pipe fixture on the sepa
 The original red and green IDs each recovered once after a deliberately lost submit response. Red finished
 `task_failed`, and green finished `collected_review_required`. Physical job enrollment, installed remote
 execution, production service activation and live NAS custody remain separate gates.
+
+The deadline-aware integration candidate `d53fff221ed1edf27fae1fe7f3f24e2cc2e68c06` passed
+32 Mint fixture checks against the proposed ToadstoolOS client and server
+`c8a53f035002f313c7c054126af1abedf8678dfc`. Their exact focused gates covered 21 cases on Mint
+and 225 cases on the R420. The joined fixture reused the same synthetic model patch through both
+deadlines, with two checked receipts after deliberately lost replies. The red receipt was
+`756da59c1d7815ba17d5eb8fb027c34596ec41fc106b9a448cb706ba519759bb` for `task_failed`.
+The green receipt was `ced37b7e621566d74fd2f7e49ce7fe45215c9324b31eeefcba857b2eec498ac7`
+for `collected_review_required`. One submission and one collection for each ID. These fixtures
+used a simulated job principal and local pipes. Physical scope, image and custody require their own receipts.
