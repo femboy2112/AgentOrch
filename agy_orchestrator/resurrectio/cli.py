@@ -45,10 +45,9 @@ def main(argv=None):
             with Journal(state, args.id) as journal:
                 if args.command == "cancel":
                     journal.cancel()
-                info = journal.inspect(events=getattr(args, "events", False))
-                info["status"] = journal.owner_status()
+                info = journal.inspect(events=getattr(args, "events", False), check_owner=True)
                 try:
-                    check_artifact(journal)
+                    check_artifact(journal, info)
                 except Uncertain:
                     info.update(status="unknown_effect", detail={"error": "artifact_integrity_failed"})
                     print(json.dumps(info, sort_keys=True))

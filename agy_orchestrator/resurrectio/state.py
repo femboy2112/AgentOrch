@@ -14,6 +14,7 @@ from pathlib import Path
 from .spec import NAME, Refused, canonical, load_json
 
 TERMINAL = {"review_required", "failed", "cancelled"}
+ACTIVE = {"admitted", "running", "verifying"}
 WAITERS = 8
 
 
@@ -150,15 +151,31 @@ class Journal:
     def status(self, status, **detail):
         self.record("status", {"status": status, **detail}, status=status, detail=detail)
 
-    def inspect(self, *, events=False):
-        out = {"id": self.directory.name, "schema": 1, "status": self.get("status", "queued"),
-               "detail": self.get("detail", {}), "artifact": self.get("artifact"),
-               "cancel_requested": self.cancelled()}
-        if events:
-            rows = self.db.execute("SELECT seq,at,kind,detail FROM events ORDER BY seq")
-            out["events"] = [{"seq": seq, "at": at, "kind": kind, "detail": json.loads(detail)}
-                             for seq, at, kind, detail in rows]
+    def inspect(self, *, events=False, check_owner=False):
+        out = self._snapshot(events)
+        if check_owner and out["status"] in ACTIVE:
+            with lock(self.directory / "run.lock") as available:
+                if available:
+                    # The owner could have finished since the initial snapshot.
+                    out = self._snapshot(events)
+                    if out["status"] in ACTIVE:
+                        out["status"] = "interrupted"
         return out
+
+    def _snapshot(self, events):
+        # Pin checkpoint and event reads to one SQLite view even during promotion.
+        self.db.execute("SAVEPOINT inspection")
+        try:
+            out = {"id": self.directory.name, "schema": 1, "status": self.get("status", "queued"),
+                   "detail": self.get("detail", {}), "artifact": self.get("artifact"),
+                   "cancel_requested": self.cancelled()}
+            if events:
+                rows = self.db.execute("SELECT seq,at,kind,detail FROM events ORDER BY seq")
+                out["events"] = [{"seq": seq, "at": at, "kind": kind, "detail": json.loads(detail)}
+                                 for seq, at, kind, detail in rows]
+            return out
+        finally:
+            self.db.execute("RELEASE inspection")
 
     def cancelled(self):
         return (self.directory / "cancel.request").exists()
@@ -176,12 +193,7 @@ class Journal:
                 self.status("cancelled")
 
     def owner_status(self):
-        status = self.get("status", "queued")
-        if status in {"admitted", "running", "verifying"}:
-            with lock(self.directory / "run.lock") as available:
-                if available:
-                    return "interrupted"
-        return status
+        return self.inspect(check_owner=True)["status"]
 
 
 def queued_jobs(state: Path):

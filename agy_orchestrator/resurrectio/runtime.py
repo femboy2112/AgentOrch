@@ -266,6 +266,11 @@ def _patch(base, result) -> bytes:
         old = base.get(path)
         if old == new:
             continue
+        output.append(f"diff --git a/{path} b/{path}\n".encode())
+        if old is None:
+            output.append(b"new file mode 100644\n")
+            if not new:
+                continue  # An empty addition has no unified diff hunks.
         output.extend(difflib.diff_bytes(
             difflib.unified_diff,
             [] if old is None else io.BytesIO(old).readlines(),
@@ -277,10 +282,11 @@ def _patch(base, result) -> bytes:
                     for line in output)
 
 
-def check_artifact(journal):
-    artifact = journal.get("artifact")
+def check_artifact(journal, info=None):
+    info = journal.inspect() if info is None else info
+    artifact = info["artifact"]
     if artifact is None:
-        if journal.get("status") == "review_required":
+        if info["status"] == "review_required":
             raise Uncertain("verification receipt is missing")
         return
     root = journal.directory
