@@ -251,7 +251,10 @@ class FurnaceTests(unittest.TestCase):
                     for action in ("status", "collect"):  # the server still has no job: the verdict stays
                         later = furnace.run(grant.operation, action, fake, binding=binding)
                         self.assertEqual((later["status"], later["reason"]), (status, reason))
-                    with self.assertRaisesRegex(furnace.FurnaceError, "handoff_expired_before_send"):
+                    fake.state, fake.reason = "INTERRUPTED", "REBOOT"  # no record of it after a restart either
+                    later = furnace.run(grant.operation, "status", fake, binding=binding)
+                    self.assertEqual((later["status"], later["reason"]), (status, reason))
+                    with self.assertRaisesRegex(furnace.FurnaceError, "existing_intent_resume_with_status"):
                         furnace.run(grant.operation, "submit", fake, binding=binding)
                 self.assertEqual([call[0] for call in fake.calls].count("submit"), 1)
 
@@ -287,12 +290,95 @@ class FurnaceTests(unittest.TestCase):
         self.assertEqual(fake.calls[-1][0], "submit")
 
     def test_a_job_seen_later_drops_the_kept_refusal(self):
-        grant, fake, binding, sent = self.refused_send(1, "BAD_SPEC", 1)
-        fake.state, fake.reason = "RUNNING", None
-        self.assertEqual(furnace.run(grant.operation, "status", fake, binding=binding)["status"], "running")
+        # UNKNOWN (UNIT_GONE) is her record of a job too.
+        for attempt, seen in enumerate((("RUNNING", None), ("UNKNOWN", "UNIT_GONE")), start=1):
+            with self.subTest(seen=seen):
+                grant, fake, binding, _sent = self.refused_send(attempt, "BAD_SPEC", 1)
+                fake.state, fake.reason = seen
+                furnace.run(grant.operation, "status", fake, binding=binding)
+                for state, reason, status in (("UNKNOWN", "NO_RECORD", "unknown_effect"),
+                                              ("INTERRUPTED", "REBOOT", "interrupted")):
+                    fake.state, fake.reason = state, reason
+                    later = furnace.run(grant.operation, "status", fake, binding=binding)
+                    self.assertEqual((later["status"], later["reason"]), (status, reason))
+
+    def test_a_job_that_collect_saw_drops_the_kept_refusal(self):
+        grant, fake, binding, _sent = self.refused_send(1, "BAD_SPEC", 1)
+        fake.state, fake.reason = "CANCELED", None
+
+        def no_receipt(args):
+            return (1, b"no receipt\n") if args[0] == "collect" else fake(args)
+
+        collected = furnace.run(grant.operation, "collect", no_receipt, binding=binding)
+        self.assertEqual(collected["reason"], "no_collected_receipt")
         fake.state, fake.reason = "UNKNOWN", "NO_RECORD"
         later = furnace.run(grant.operation, "status", fake, binding=binding)
         self.assertEqual((later["status"], later["reason"]), ("unknown_effect", "NO_RECORD"))
+
+    def test_only_a_bare_refusal_word_for_this_job_is_a_refusal(self):
+        sent, unknown = f"JOB  {JOB_ID}\n", ("unknown_effect", "no_authoritative_remote_status")
+        for code, output, expected in (
+            (1, sent + "BAD_SPEC  words\n", ("refused", "BAD_SPEC")),
+            (0, sent + "BAD_SPEC  words\n", unknown),
+            (1, "BAD_SPEC  words\n", unknown),
+            (1, sent + "BAD_SPEC  words\nBUSY  words\n", unknown),
+            (1, sent + f"BAD_SPEC  words\nRUNNING  {JOB_ID}\n", ("running", None)),
+        ):
+            with self.subTest(code=code, output=output):
+                reply = (code, output.encode())
+                self.assertEqual(furnace.remote_state(lambda _args: reply, ("submit",), JOB_ID), expected)
+
+    def test_a_grant_that_expires_during_preflight_leaves_no_send_record(self):
+        grant, fake = self.bound_fixture()
+        binding = self.bind(grant)
+        clock = [binding.expires_at - 1]
+
+        def slow_ready(args):
+            reply = fake(args)
+            if args[0] == "ready":
+                clock[0] = binding.expires_at
+            return reply
+
+        slow_ready.supports_admission_cutoff = True
+        with patch.object(furnace.time, "time", side_effect=lambda: clock[0]), \
+                self.assertRaisesRegex(furnace.FurnaceError, "handoff_expired_before_send"):
+            furnace.run(grant.operation, "submit", slow_ready, binding=binding)
+        self.assertEqual([call[0] for call in fake.calls], ["doctor", "ready"])
+        self.assertFalse(fake.record_path.exists())
+
+    def test_a_changed_send_record_is_refused_under_its_binding(self):
+        grant, fake = self.bound_fixture()
+        binding = self.bind(grant)
+        furnace.run(grant.operation, "submit", fake, binding=binding)
+        saved, calls = furnace.decode(fake.record_path.read_bytes()), list(fake.calls)
+        now = int(time.time())
+        for change, reason in (
+            ({"principal": "0" * 16}, "saved_binding_mismatch"),
+            ({"source": {**saved["source"], "archive_sha256": "0" * 64}}, "saved_binding_mismatch"),
+            ({"handoff_sha256": "0" * 64}, "operation_handoff_changed"),
+        ):
+            with self.subTest(change=sorted(change)):
+                fake.record_path.write_bytes(furnace.encode({**saved, **change}))
+                with self.assertRaisesRegex(furnace.FurnaceError, reason):
+                    furnace.run(grant.operation, "status", fake, binding=binding)
+        # The last change left a record of another handoff: no permit comes of it.
+        with self.assertRaisesRegex(furnace.FurnaceError, "operation_already_in_use"):
+            permit_cancel(grant, principal="controller", now=now, expires_at=now + 600)
+        self.assertEqual(fake.calls, calls)
+
+    def test_an_expired_resubmit_of_a_sent_operation_says_resume_and_not_unsent(self):
+        grant, fake = self.bound_fixture(attempt=2)
+        binding = self.bind(grant)
+        with patch.object(furnace.time, "time", return_value=grant.expires_at), \
+                self.assertRaisesRegex(furnace.FurnaceError, "handoff_expired_before_send") as refused:
+            furnace.run(grant.operation, "submit", fake, binding=binding)
+        self.assertEqual((refused.exception.status, fake.calls), ("blocked", []))
+        self.assertFalse(fake.record_path.exists())
+        grant, fake, binding, _now = self.sent_and_expired()
+        with self.assertRaisesRegex(furnace.FurnaceError, "existing_intent_resume_with_status") as refused:
+            furnace.run(grant.operation, "submit", fake, binding=binding)
+        self.assertEqual(refused.exception.status, "unknown_effect")  # it may be running: not "nothing sent"
+        self.assertEqual([call[0] for call in fake.calls].count("submit"), 1)
 
     def sent_and_expired(self, attempt=1):
         grant, fake = self.bound_fixture(attempt=attempt)
@@ -313,7 +399,7 @@ class FurnaceTests(unittest.TestCase):
         for action in ("submit", "status", "collect", "preflight"):
             with self.assertRaisesRegex(furnace.FurnaceError, "cancel_permit_only_cancels"):
                 furnace.run(op, action, fake, binding=binding, cancel_permit=permit)
-        with self.assertRaisesRegex(furnace.FurnaceError, "handoff_expired_before_send"):
+        with self.assertRaisesRegex(furnace.FurnaceError, "existing_intent_resume_with_status"):
             furnace.run(op, "submit", fake, binding=binding)
         self.assertEqual(fake.calls, calls)
 
@@ -367,12 +453,32 @@ class FurnaceTests(unittest.TestCase):
             permit_cancel(grant, principal="controller", now=now, expires_at=now + 600)
         self.assertNotIn("cancel", [call[0] for call in fake.calls])
 
+    def test_revoking_first_bars_a_permit_not_yet_recorded(self):
+        grant, _fake, _binding, now = self.sent_and_expired()
+        revoke_cancel_permit(grant, principal="controller")
+        with self.assertRaisesRegex(furnace.FurnaceError, "cancel_permit_revoked"):
+            permit_cancel(grant, principal="controller", now=now, expires_at=now + 600)
+
     def test_a_cancel_permit_needs_a_job_this_grant_sent(self):
         grant, _fake = self.bound_fixture()
         self.bind(grant)
         now = int(time.time())
         with self.assertRaisesRegex(furnace.FurnaceError, "no_sent_operation_to_cancel"):
             permit_cancel(grant, principal="controller", now=now, expires_at=now + 600)
+        # A send record that says nothing was placed is no sent job either.
+        stopped, stopped_fake = self.bound_fixture(attempt=2)
+        job = stopped.operation.job_id
+        stopped_fake.submit_reply = (1, (f"SEND_CUTOFF  {job}: this attempt stopped before writing any job bytes. "
+                                         f"Check status {job} for an earlier attempt.\n").encode())
+        furnace.run(stopped.operation, "submit", stopped_fake, binding=self.bind(stopped))
+        refused, fake, binding, _sent = self.refused_send(3, "BAD_SPEC", 1)
+        for attempt in (stopped, refused):
+            with self.subTest(attempt=attempt.attempt), \
+                    self.assertRaisesRegex(furnace.FurnaceError, "no_sent_operation_to_cancel"):
+                permit_cancel(attempt, principal="controller", now=now, expires_at=now + 600)
+        fake.state, fake.reason = "RUNNING", None  # a later answer shows a job after all
+        furnace.run(refused.operation, "status", fake, binding=binding)
+        permit_cancel(refused, principal="controller", now=now, expires_at=now + 600)
 
     def test_the_default_client_refuses_the_candidate_source(self):
         self.assertNotEqual(furnace.CANDIDATE_TOADSTOOL_COMMIT, furnace.TOADSTOOL_COMMIT)

@@ -419,7 +419,8 @@ def observed(record: dict, status: str, reason: str | None) -> dict:
     refusal = record.get("refusal")
     if refusal and reason in ("NO_RECORD", "REBOOT"):
         return {"status": refusal[0], "reason": refusal[1]}
-    return {"status": status, "reason": reason, **({} if status in NO_JOB_SHOWN else {"refusal": None})}
+    shown = status not in NO_JOB_SHOWN or reason == "UNIT_GONE"  # UNKNOWN (UNIT_GONE) is her record of a job
+    return {"status": status, "reason": reason, **({"refusal": None} if shown else {})}
 
 
 def verify_result(op: Operation, record: dict, folder: Path) -> tuple[str, str]:
@@ -560,9 +561,10 @@ def run(op: Operation, action: str, client=None, *, binding: SubmissionBinding |
                 require(principal == binding.principal, "furnace_principal_changed")
             return {"status": "ready", "job_id": op.job_id}
         if action == "submit":
+            # First: an operation with a send record may be running, whatever the clock says now.
+            require(record is None, "existing_intent_resume_with_status", "unknown_effect")
             if binding is not None:
                 require(time.time() < binding.expires_at, "handoff_expired_before_send")
-            require(record is None, "existing_intent_resume_with_status", "unknown_effect")
             with tempfile.TemporaryDirectory(prefix="seal-", dir=op.state_dir) as scratch:
                 repo, source = seal_source(op, Path(scratch))
                 if binding is not None:
@@ -619,6 +621,8 @@ def run(op: Operation, action: str, client=None, *, binding: SubmissionBinding |
         status, reason = remote_state(client, ("status", op.job_id), op.job_id)
         if status not in ("awaiting_collection", "task_failed", "infrastructure_failed", "cancelled", "interrupted"):
             return store(**observed(record, status, reason))
+        if record.get("refusal") and "refusal" in observed(record, status, reason):
+            record = store(refusal=None)  # she shows a job after all
         code, _ = client(("collect", op.job_id, "--out", str(results), "--keep"))
         if code in (65, 69, 75):
             return store(status=client_failure(code), reason="checked_collect_failed",
