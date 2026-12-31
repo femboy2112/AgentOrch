@@ -50,3 +50,41 @@ AGY_TOADSTOOL_CHECKOUT=/workspace/femboy2112/toadstoolos \
 From ToadstoolOS, `python -B -m unittest discover -s tests -p test_furnace_spec.py -v` passed 11 tests and `python -B -m unittest discover -s tests -p test_furnace_collect.py -v` passed 8 tests. `/usr/bin/python3 -IB scripts/mycelium/toad-remote {ready,submit,collect} --help` was inspected one verb at a time. The ToadstoolOS worktree stayed clean.
 
 **NOT_RUN** on the physical R420. Job-only enrollment, `doctor`, `ready`, submission, checked collection, cancellation, retention cleanup, kernel isolation, boot interruption and thermal/lease behavior require actual access and operator approval. The fake transport runs a trusted synthetic fixture and does not establish deployed sandbox behavior.
+
+## HEPHAESTUS offline handoff
+
+`agy_orchestrator.execution.furnace_handoff` prepares a version-one descriptor against a controller-owned
+`Grant`. Create the adapter `Operation` with `Operation.load` on the operator side. The handoff uses one
+stable Furnace ID per principal, campaign, task, node and attempt. The descriptor binds the exact commit,
+sealed archive digest, client and catalog identities, recipe, limits, output set, verifier and NAS custody
+requirement. The controller supplies its independently authenticated principal and current time outside
+the proposal. Prepared records contain opaque IDs and digests. The operator's checkout and state
+paths stay on the operator side.
+
+An exact repeat reads back the original prepared record. A conflicting binding for the same attempt
+is refused. Malformed, mismatched and expired proposals leave no prepared record. The offline check is
+`python3 -B -m unittest discover -s tests -p test_furnace_handoff.py -v`.
+
+The handoff is an inert spool entry. The separate broker calls `submission_binding` following an
+independent authorization check and passes the returned pins to the existing operator adapter. A shared
+operation lock reserves the ID, checks the reviewed adapter operation against the prepared record, and
+refuses overlap with a manual unbound operation. Before launching the client, the adapter checks sealed
+archive bytes, the job-only principal and grant expiry. The original intent records the handoff digest.
+`recover_binding` loads the original approved descriptor for status or collection after expiry. The adapter
+refuses a changed binding and never resends an existing intent.
+
+The pinned client lacks a reviewed admission deadline, so the adapter refuses a bound submit before client contact
+or creation of a send intent. The adapter forwards the exact grant expiry to the candidate client's
+`submit --admit-before` as UTC when the controller supplies a fixture client that supports it. The
+candidate client uses the deadline both before starting the upload and when requesting server-side
+admission. A local refusal can establish that this attempt wrote no submit bytes. A separate server
+refusal can establish that this attempt saved no job. A disconnect or a response without an authoritative
+status leaves the intent unknown. Reconcile the original ID in all three cases.
+
+The proposed ToadstoolOS cutoff source is `c8a53f035002f313c7c054126af1abedf8678dfc`. It is selectable
+only by the offline wire test through `AGY_TOADSTOOL_CUTOFF_FIXTURE`. The scoped fixture uses a simulated
+job principal and local pipe. It covers expiry separately at the client and server, and one collection
+after a lost reply to a timely send. Unbound operator submissions keep the existing client contract.
+Live bound use still needs reviewed client and server source, pin reconciliation, and physical scoped
+qualification. No model-facing submit route exists. Collection remains `collected_review_required` until
+a separate verifier and NAS custody check attach their evidence.

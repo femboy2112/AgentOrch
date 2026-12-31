@@ -14,7 +14,9 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from fnmatch import fnmatchcase
 from pathlib import Path
 
@@ -136,6 +138,23 @@ class Operation:
     def spec(self, source: dict) -> dict:
         return {"schema": 1, "job_id": self.job_id, "recipe": self.recipe, "params": dict(self.params),
                 "source": source, "wall_seconds": self.wall_seconds}
+
+
+@dataclass(frozen=True)
+class SubmissionBinding:
+    """Pins from the independent broker's prepared operation."""
+
+    handoff_sha256: str
+    operation_pin: str
+    archive_sha256: str
+    principal: str
+    expires_at: int
+
+    def __post_init__(self) -> None:
+        require(hex_value(self.handoff_sha256, 64) and hex_value(self.operation_pin, 64)
+                and hex_value(self.archive_sha256, 64)
+                and hex_value(self.principal, 16) and type(self.expires_at) is int
+                and self.expires_at > 0, "invalid_submission_binding")
 
 
 def private_directory(path: Path) -> None:
@@ -260,6 +279,8 @@ def seal_source(op: Operation, work: Path) -> tuple[Path, dict]:
 class ToadRemote:
     """Invoke only the pinned client, through its documented job-only route."""
 
+    supports_admission_cutoff = False
+
     def __init__(self, op: Operation):
         require(git(op.client_checkout, "rev-parse", "--show-toplevel").decode().strip() == str(op.client_checkout)
                 and git(op.client_checkout, "rev-parse", "HEAD").decode().strip() == TOADSTOOL_COMMIT
@@ -295,7 +316,7 @@ class ToadRemote:
             return code, data
 
 
-def preflight(client) -> str:
+def scoped_principal(client) -> str:
     code, data = client(("doctor",))
     require(code == 0, "doctor_refused", client_failure(code))
     doctor = decode(data)
@@ -304,9 +325,14 @@ def preflight(client) -> str:
             and hex_value(caller.get("principal"), 16) and doctor.get("enforce") is True,
             "job_only_ownership_required")
     require(doctor.get("catalog_sha256") == CATALOG_SHA256, "server_catalog_mismatch")
+    return caller["principal"]
+
+
+def preflight(client) -> str:
+    principal = scoped_principal(client)
     code, data = client(("ready", "--for", "catalog"))
     require(code == 0 and b"ANSWER  YES  for catalog" in data.splitlines(), "catalog_unready", client_failure(code))
-    return caller["principal"]
+    return principal
 
 
 def client_failure(code: int) -> str:
@@ -319,8 +345,17 @@ def remote_state(client, args: tuple[str, ...], job_id: str) -> tuple[str, str |
         return "unknown_effect", "remote_reply_unavailable"
     if code in (65, 69, 75):
         return client_failure(code), "client_refused"
-    matches = [match for line in data.decode("utf-8", "replace").splitlines()
+    lines = data.decode("utf-8", "replace").splitlines()
+    matches = [match for line in lines
                if (match := STATUS_LINE.fullmatch(line)) and match[3] == job_id and match[1] in REMOTE_STATES]
+    if args[0] == "submit" and "--admit-before" in args and code == 1 and not matches:
+        cutoff = (f"SEND_CUTOFF  {job_id}: this attempt stopped before writing any job bytes. "
+                  f"Check status {job_id} for an earlier attempt.")
+        if lines.count(cutoff) == 1:
+            return "blocked", "handoff_transport_cutoff"
+        server_cutoff = "ADMISSION_CUTOFF  The submission expired before the server saved a job."
+        if lines.count(server_cutoff) == 1 and lines.count(f"JOB  {job_id}") == 1:
+            return "blocked", "handoff_server_admission_cutoff"
     if len(matches) != 1:
         return "unknown_effect", "no_authoritative_remote_status"
     state, reason, _ = matches[0].groups()
@@ -400,7 +435,28 @@ def verify_result(op: Operation, record: dict, folder: Path) -> tuple[str, str]:
     return status, hashlib.sha256(data).hexdigest()
 
 
-def run(op: Operation, action: str, client=None) -> dict:
+def check_prepared_binding(op: Operation, binding: SubmissionBinding | None) -> None:
+    path = op.state_dir / "handoffs" / f"{op.job_id}.json"
+    if binding is None:
+        require(not os.path.lexists(path), "operation_requires_prepared_binding")
+        return
+    require(binding.operation_pin == op.intent(), "operation_handoff_scope_changed")
+    try:
+        prepared = decode(file_bytes(path, MAX_JSON))
+    except FileNotFoundError as exc:
+        raise FurnaceError("blocked", "missing_prepared_handoff") from exc
+    scope = prepared.get("proposal")
+    require(isinstance(scope, dict) and prepared.get("status") == "prepared"
+            and prepared.get("proposal_sha256") == binding.handoff_sha256
+            and prepared.get("operation_pin") == binding.operation_pin
+            and hashlib.sha256(encode(scope)).hexdigest() == binding.handoff_sha256
+            and scope.get("source_sha256") == binding.archive_sha256
+            and encode(prepared.get("furnace") or {}) == encode({
+                "principal": binding.principal, "expires_at": binding.expires_at,
+            }), "prepared_handoff_pin_changed")
+
+
+def run(op: Operation, action: str, client=None, *, binding: SubmissionBinding | None = None) -> dict:
     require(action in ("preflight", "submit", "status", "collect", "cancel"), "unsupported_action")
     private_directory(op.state_dir)
     lock = os.open(op.state_dir / ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -409,6 +465,7 @@ def run(op: Operation, action: str, client=None) -> dict:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise FurnaceError("busy", "adapter_operation_in_progress") from None
+        check_prepared_binding(op, binding)
         state_file = op.state_dir / f"{op.job_id}.json"
         try:
             record = decode(file_bytes(state_file, MAX_JSON))
@@ -416,6 +473,11 @@ def run(op: Operation, action: str, client=None) -> dict:
             record = None
         if record is not None:
             require(record.get("intent_sha256") == op.intent(), "operation_pin_changed")
+            require(record.get("handoff_sha256") == (binding.handoff_sha256 if binding else None),
+                    "operation_handoff_changed")
+            if binding is not None:
+                require(record["source"]["archive_sha256"] == binding.archive_sha256
+                        and record["principal"] == binding.principal, "saved_binding_mismatch")
 
         def store(**updates) -> dict:
             result = {**record, **updates}
@@ -423,20 +485,42 @@ def run(op: Operation, action: str, client=None) -> dict:
             return result
 
         if action == "preflight":
-            preflight(client or ToadRemote(op))
+            principal = preflight(client or ToadRemote(op))
+            if binding is not None:
+                require(principal == binding.principal, "furnace_principal_changed")
             return {"status": "ready", "job_id": op.job_id}
         if action == "submit":
+            if binding is not None:
+                require(time.time() < binding.expires_at, "handoff_expired_before_send")
             require(record is None, "existing_intent_resume_with_status", "unknown_effect")
             with tempfile.TemporaryDirectory(prefix="seal-", dir=op.state_dir) as scratch:
                 repo, source = seal_source(op, Path(scratch))
+                if binding is not None:
+                    require(source["archive_sha256"] == binding.archive_sha256, "sealed_archive_mismatch")
                 client = client or ToadRemote(op)
+                cutoff_args = ()
+                if binding is not None:
+                    require(getattr(client, "supports_admission_cutoff", False) is True,
+                            "reviewed_admission_cutoff_required")
+                    try:
+                        cutoff = datetime.fromtimestamp(binding.expires_at, timezone.utc)
+                    except (OverflowError, OSError, ValueError) as exc:
+                        raise FurnaceError("blocked", "handoff_expiry_outside_client_range") from exc
+                    cutoff_args = ("--admit-before", cutoff.isoformat(timespec="seconds").removesuffix("+00:00") + "Z")
                 principal = preflight(client)
+                if binding is not None:
+                    require(principal == binding.principal, "furnace_principal_changed")
+                    require(time.time() < binding.expires_at, "handoff_expired_before_send")
                 record = {"schema": 1, "job_id": op.job_id, "intent_sha256": op.intent(), "source": source,
                           "principal": principal, "status": "unknown_effect", "reason": "send_intent_persisted"}
+                if binding is not None:
+                    record["handoff_sha256"] = binding.handoff_sha256
                 save_record(state_file, record)
                 parameters = tuple(part for pair in op.params for part in ("--param", "=".join(pair)))
                 args = ("submit", op.recipe, "--repo", str(repo), "--job-id", op.job_id,
-                        "--wall", str(op.wall_seconds), *parameters)
+                        "--wall", str(op.wall_seconds), *parameters, *cutoff_args)
+                if binding is not None and time.time() >= binding.expires_at:
+                    return store(status="blocked", reason="handoff_expired_before_send")
                 try:
                     status, reason = remote_state(client, args, op.job_id)
                 except (OSError, FurnaceError, subprocess.SubprocessError, KeyboardInterrupt):
@@ -449,7 +533,11 @@ def run(op: Operation, action: str, client=None) -> dict:
         if os.path.lexists(folder):
             return recheck(op, record, folder, store)
         client = client or ToadRemote(op)
+        if binding is not None:
+            require(scoped_principal(client) == binding.principal, "furnace_principal_changed")
         if action in ("status", "cancel"):
+            if action == "cancel" and binding is not None:
+                require(time.time() < binding.expires_at, "handoff_expired_before_cancel")
             status, reason = remote_state(client, (action, op.job_id), op.job_id)
             return store(status=status, reason=reason)
         status, reason = remote_state(client, ("status", op.job_id), op.job_id)
