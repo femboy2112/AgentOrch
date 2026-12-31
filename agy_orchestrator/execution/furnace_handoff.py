@@ -120,7 +120,7 @@ def prepare_handoff(raw: bytes, grant: Grant, *, principal: str, now: int) -> di
     except (ValueError, RecursionError) as exc:
         raise FurnaceError("blocked", "invalid_handoff_json") from exc
     require(matches, "proposal_conflicts_with_grant")
-    record = {"status": "prepared", "proposal": expected, "proposal_sha256": digest(expected)}
+    record = prepared_record(grant, expected)
 
     op = grant.operation
     require(op.state_dir.is_dir() and op.state_dir.resolve() == op.state_dir,
@@ -129,12 +129,20 @@ def prepare_handoff(raw: bytes, grant: Grant, *, principal: str, now: int) -> di
     handoffs = op.state_dir / "handoffs"
     private_directory(handoffs)
     sync_directory(op.state_dir)
-    lock_fd = os.open(handoffs / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    lock_fd = os.open(op.state_dir / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(lock_fd, "rb") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise FurnaceError("busy", "handoff_record_in_progress") from None
+        intent_path = op.state_dir / f"{op.job_id}.json"
+        try:
+            intent = decode(file_bytes(intent_path, MAX_PROPOSAL_BYTES))
+        except FileNotFoundError:
+            pass
+        else:
+            require(intent.get("handoff_sha256") == record["proposal_sha256"]
+                    and intent.get("intent_sha256") == op.intent(), "operation_already_in_use")
         path = handoffs / f"{op.job_id}.json"
         try:
             saved = file_bytes(path, MAX_PROPOSAL_BYTES + 512)
@@ -145,8 +153,31 @@ def prepare_handoff(raw: bytes, grant: Grant, *, principal: str, now: int) -> di
     return record
 
 
+def prepared_record(grant: Grant, scope: dict) -> dict:
+    return {
+        "status": "prepared",
+        "proposal": scope,
+        "proposal_sha256": digest(scope),
+        "operation_pin": grant.operation.intent(),
+        "furnace": {"principal": grant.furnace_principal, "expires_at": grant.expires_at},
+    }
+
+
+def recover_binding(grant: Grant, *, principal: str) -> SubmissionBinding:
+    """Load the original binding for reconciliation, including after send authority expires."""
+    require(principal == grant.principal, "wrong_handoff_principal")
+    op = grant.operation
+    record = prepared_record(grant, grant.proposal_fields())
+    try:
+        saved = file_bytes(op.state_dir / "handoffs" / f"{op.job_id}.json", MAX_PROPOSAL_BYTES + 512)
+    except FileNotFoundError as exc:
+        raise FurnaceError("blocked", "missing_prepared_handoff") from exc
+    require(saved == encode(record), "handoff_identity_collision")
+    return SubmissionBinding(record["proposal_sha256"], op.intent(), grant.source_sha256,
+                             grant.furnace_principal, grant.expires_at)
+
+
 def submission_binding(raw: bytes, grant: Grant, *, principal: str, now: int) -> SubmissionBinding:
     """Recheck an operator grant and return the exact adapter's independent pins."""
-    prepared = prepare_handoff(raw, grant, principal=principal, now=now)
-    return SubmissionBinding(prepared["proposal_sha256"], grant.source_sha256,
-                             grant.furnace_principal, grant.expires_at)
+    prepare_handoff(raw, grant, principal=principal, now=now)
+    return recover_binding(grant, principal=principal)

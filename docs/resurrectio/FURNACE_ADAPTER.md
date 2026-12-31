@@ -66,12 +66,15 @@ is refused. Malformed, mismatched and expired proposals leave no prepared record
 `python3 -B -m unittest discover -s tests -p test_furnace_handoff.py -v`.
 
 The handoff is an inert spool entry. The separate broker calls `submission_binding` following an
-independent authorization check and passes the returned pins to the existing operator adapter. Before
-send the adapter checks the bytes of the sealed archive, actual job-only identity and expiry. The original
-intent records the handoff digest, and reconciliation refuses changed pins and never resends an existing
-intent. A bound status, collect or cancel checks the remote job-only identity before contacting the job.
-A restored local receipt remains verifiable from the immutable intent without remote access.
+independent authorization check and passes the returned pins to the existing operator adapter. A shared
+operation lock reserves the ID, checks the reviewed adapter operation against the prepared record, and
+refuses overlap with a manual unbound operation. Before launching the client, the adapter checks sealed
+archive bytes, the job-only principal and grant expiry. The original intent records the handoff digest.
+`recover_binding` loads the original approved descriptor for status or collection after expiry. The adapter
+refuses a changed binding and never resends an existing intent.
 
-The broker is still operator-mediated. There is no model-facing submit route. Collection remains
-`collected_review_required` until a separate verifier and NAS custody check attach their evidence. The
-live restricted-key and NAS qualification is separate from the local pipe fixture.
+The server-side admission deadline remains open. The pinned client can spend time repacking and reconciling
+an earlier job before uploading. This evidence covers expiry through client launch. Real bound submissions
+remain held until expiry is also enforced at the transport boundary. There is no model-facing submit route.
+Collection remains `collected_review_required` until a separate verifier and NAS custody check attach their
+evidence. The real restricted-key and NAS qualification is separate from the local pipe fixture.

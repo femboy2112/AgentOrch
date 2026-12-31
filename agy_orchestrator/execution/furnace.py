@@ -144,12 +144,14 @@ class SubmissionBinding:
     """Pins from the independent broker's prepared operation."""
 
     handoff_sha256: str
+    operation_pin: str
     archive_sha256: str
     principal: str
     expires_at: int
 
     def __post_init__(self) -> None:
-        require(hex_value(self.handoff_sha256, 64) and hex_value(self.archive_sha256, 64)
+        require(hex_value(self.handoff_sha256, 64) and hex_value(self.operation_pin, 64)
+                and hex_value(self.archive_sha256, 64)
                 and hex_value(self.principal, 16) and type(self.expires_at) is int
                 and self.expires_at > 0, "invalid_submission_binding")
 
@@ -421,6 +423,27 @@ def verify_result(op: Operation, record: dict, folder: Path) -> tuple[str, str]:
     return status, hashlib.sha256(data).hexdigest()
 
 
+def check_prepared_binding(op: Operation, binding: SubmissionBinding | None) -> None:
+    path = op.state_dir / "handoffs" / f"{op.job_id}.json"
+    if binding is None:
+        require(not os.path.lexists(path), "operation_requires_prepared_binding")
+        return
+    require(binding.operation_pin == op.intent(), "operation_handoff_scope_changed")
+    try:
+        prepared = decode(file_bytes(path, MAX_JSON))
+    except FileNotFoundError as exc:
+        raise FurnaceError("blocked", "missing_prepared_handoff") from exc
+    scope = prepared.get("proposal")
+    require(isinstance(scope, dict) and prepared.get("status") == "prepared"
+            and prepared.get("proposal_sha256") == binding.handoff_sha256
+            and prepared.get("operation_pin") == binding.operation_pin
+            and hashlib.sha256(encode(scope)).hexdigest() == binding.handoff_sha256
+            and scope.get("source_sha256") == binding.archive_sha256
+            and encode(prepared.get("furnace") or {}) == encode({
+                "principal": binding.principal, "expires_at": binding.expires_at,
+            }), "prepared_handoff_pin_changed")
+
+
 def run(op: Operation, action: str, client=None, *, binding: SubmissionBinding | None = None) -> dict:
     require(action in ("preflight", "submit", "status", "collect", "cancel"), "unsupported_action")
     private_directory(op.state_dir)
@@ -430,6 +453,7 @@ def run(op: Operation, action: str, client=None, *, binding: SubmissionBinding |
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise FurnaceError("busy", "adapter_operation_in_progress") from None
+        check_prepared_binding(op, binding)
         state_file = op.state_dir / f"{op.job_id}.json"
         try:
             record = decode(file_bytes(state_file, MAX_JSON))

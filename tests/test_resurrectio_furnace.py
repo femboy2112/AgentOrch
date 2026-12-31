@@ -8,12 +8,16 @@ import subprocess
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 from unittest.mock import patch
 
 from agy_orchestrator.execution import furnace
+from agy_orchestrator.execution.furnace_handoff import (
+    Grant, operation_id, recover_binding, submission_binding,
+)
 
 JOB_ID = "672359cc1ce79889dac1dd696e4ef5ac"
 PRINCIPAL = "bd751c37ecaaaf1e"
@@ -34,7 +38,7 @@ class FakeRemote:
         self.outputs = {}
         self.mutation = {}
         self.sealed_tracked_content = None
-        self.record_path = op.state_dir / f"{JOB_ID}.json"
+        self.record_path = op.state_dir / f"{self.op.job_id}.json"
 
     def __call__(self, args):
         self.calls.append(args)
@@ -46,7 +50,7 @@ class FakeRemote:
             assert args == ("ready", "--for", "catalog")
             return 0, b"catalog  READY\nANSWER  YES  for catalog\n"
         if action == "submit":
-            assert args[1] == self.op.recipe and "--job-id" in args and JOB_ID in args
+            assert args[1] == self.op.recipe and "--job-id" in args and self.op.job_id in args
             assert "--admin-key" not in args and "--snapshot" not in args and "--queue" not in args
             repo = Path(args[args.index("--repo") + 1])
             assert repo != self.op.repo and self.record_path.is_file()
@@ -56,11 +60,11 @@ class FakeRemote:
         if action == "cancel":
             self.state = "CANCELED"
         if action == "collect":
-            assert args == ("collect", JOB_ID, "--out", str(self.op.state_dir / "results"), "--keep")
-            self.write_receipt(Path(args[3]) / JOB_ID)
+            assert args == ("collect", self.op.job_id, "--out", str(self.op.state_dir / "results"), "--keep")
+            self.write_receipt(Path(args[3]) / self.op.job_id)
             return self.collect_code, b"COLLECTED\n"
         reason = f" ({self.reason})" if self.reason else ""
-        return int(self.state in ("FAILED", "INTERRUPTED", "UNKNOWN")), f"{self.state}{reason}  {JOB_ID}\n".encode()
+        return int(self.state in ("FAILED", "INTERRUPTED", "UNKNOWN")), f"{self.state}{reason}  {self.op.job_id}\n".encode()
 
     def write_receipt(self, folder):
         record = json.loads(self.record_path.read_text())
@@ -73,7 +77,7 @@ class FakeRemote:
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(data)
             outputs.append({"path": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
-        receipt = {"schema": 1, "job_id": JOB_ID, "role": self.role, "principal": PRINCIPAL,
+        receipt = {"schema": 1, "job_id": self.op.job_id, "role": self.role, "principal": PRINCIPAL,
                    "spec_sha256": hashlib.sha256(furnace.encode(spec)).hexdigest(),
                    "work_sha256": hashlib.sha256(furnace.encode(work)).hexdigest(),
                    "source": record["source"], "catalog_sha256": self.catalog, "recipe": self.op.recipe,
@@ -106,45 +110,72 @@ class FurnaceTests(unittest.TestCase):
         self.git("-c", "user.name=Furnace fixture", "-c", "user.email=fixture@invalid", "commit", "-qm", "fixture")
         return self.git("rev-parse", "HEAD").strip()
 
-    def bound_fixture(self):
-        op = furnace.Operation.load(self.config)
+    def bound_fixture(self, *, principal=PRINCIPAL, archive_sha256=None):
+        op = furnace.Operation.load({
+            **self.config, "job_id": operation_id("controller", "campaign", "task", "verify", 1),
+        })
+        op.state_dir.mkdir(mode=0o700)
         with tempfile.TemporaryDirectory() as scratch:
             _, source = furnace.seal_source(op, Path(scratch))
-        binding = furnace.SubmissionBinding("d" * 64, source["archive_sha256"], PRINCIPAL,
-                                            int(time.time()) + 60)
-        return op, binding, FakeRemote(op)
+        grant = Grant(op, "campaign", "task", "verify", 1, "controller", principal, "synthetic",
+                      archive_sha256 or source["archive_sha256"], "d" * 64, int(time.time()) + 90)
+        return grant, FakeRemote(op)
 
-    def test_bound_archive_and_principal_are_checked_before_send(self):
-        from dataclasses import replace
+    def bind(self, grant):
+        return submission_binding(furnace.encode(grant.proposal_fields()), grant,
+                                  principal="controller", now=int(time.time()))
 
-        op, binding, fake = self.bound_fixture()
+    def test_bound_archive_is_checked_before_client_contact(self):
+        grant, fake = self.bound_fixture(archive_sha256="a" * 64)
         with self.assertRaisesRegex(furnace.FurnaceError, "sealed_archive_mismatch"):
-            furnace.run(op, "submit", fake, binding=replace(binding, archive_sha256="a" * 64))
+            furnace.run(grant.operation, "submit", fake, binding=self.bind(grant))
         self.assertEqual(fake.calls, [])
+        self.assertFalse(fake.record_path.exists())
+
+    def test_bound_principal_is_checked_before_send(self):
+        grant, fake = self.bound_fixture(principal="0" * 16)
         with self.assertRaisesRegex(furnace.FurnaceError, "furnace_principal_changed"):
-            furnace.run(op, "submit", fake, binding=replace(binding, principal="0" * 16))
+            furnace.run(grant.operation, "submit", fake, binding=self.bind(grant))
         self.assertEqual([call[0] for call in fake.calls], ["doctor", "ready"])
         self.assertFalse(fake.record_path.exists())
 
-    def test_bound_send_reconciles_original_id_and_refuses_binding_change(self):
-        from dataclasses import replace
+    def test_cannot_use_prepared_binding_with_a_different_operation(self):
+        grant, fake = self.bound_fixture()
+        binding = self.bind(grant)
+        op = replace(grant.operation, wall_seconds=grant.operation.wall_seconds + 1)
+        with self.assertRaisesRegex(furnace.FurnaceError, "operation_handoff_scope_changed"):
+            furnace.run(op, "submit", fake, binding=binding)
+        with self.assertRaisesRegex(furnace.FurnaceError, "operation_requires_prepared_binding"):
+            furnace.run(grant.operation, "submit", fake)
+        self.assertEqual(fake.calls, [])
 
-        op, binding, fake = self.bound_fixture()
+    def test_cannot_prepare_a_previously_sent_unbound_operation(self):
+        grant, fake = self.bound_fixture()
+        self.assertEqual(furnace.run(grant.operation, "submit", fake)["status"], "running")
+        with self.assertRaisesRegex(furnace.FurnaceError, "operation_already_in_use"):
+            self.bind(grant)
+        self.assertFalse((grant.operation.state_dir / "handoffs" / f"{grant.operation.job_id}.json").exists())
+
+    def test_bound_send_reconciles_original_id_after_expiry(self):
+        grant, fake = self.bound_fixture()
+        op = grant.operation
         fake.disconnected = True
-        sent = furnace.run(op, "submit", fake, binding=binding)
+        sent = furnace.run(op, "submit", fake, binding=self.bind(grant))
         self.assertEqual(sent["status"], "unknown_effect")
-        self.assertEqual(sent["handoff_sha256"], binding.handoff_sha256)
         fake.state = "SUCCEEDED"
-        for mismatched in (None, replace(binding, handoff_sha256="b" * 64)):
-            with self.assertRaisesRegex(furnace.FurnaceError, "operation_handoff_changed"):
-                furnace.run(op, "collect", fake, binding=mismatched)
-        self.assertEqual(furnace.run(op, "collect", fake, binding=binding)["status"],
-                         "collected_review_required")
+        with self.assertRaisesRegex(furnace.FurnaceError, "operation_requires_prepared_binding"):
+            furnace.run(op, "collect", fake)
+        with patch.object(furnace.time, "time", return_value=grant.expires_at):
+            recovered = recover_binding(grant, principal="controller")
+            self.assertEqual(sent["handoff_sha256"], recovered.handoff_sha256)
+            self.assertEqual(furnace.run(op, "collect", fake, binding=recovered)["status"],
+                             "collected_review_required")
         self.assertEqual([call[0] for call in fake.calls].count("submit"), 1)
         self.assertEqual([call[0] for call in fake.calls].count("collect"), 1)
 
     def test_bound_grant_that_expires_after_intent_does_not_send(self):
-        op, binding, fake = self.bound_fixture()
+        grant, fake = self.bound_fixture()
+        binding = self.bind(grant)
         clock = [binding.expires_at - 1]
         save_record = furnace.save_record
 
@@ -154,7 +185,7 @@ class FurnaceTests(unittest.TestCase):
 
         with (patch.object(furnace, "save_record", side_effect=expire_after_intent),
               patch.object(furnace.time, "time", side_effect=lambda: clock[0])):
-            result = furnace.run(op, "submit", fake, binding=binding)
+            result = furnace.run(grant.operation, "submit", fake, binding=binding)
         self.assertEqual(result["reason"], "handoff_expired_before_send")
         self.assertNotIn("submit", [call[0] for call in fake.calls])
         self.assertEqual(furnace.decode(fake.record_path.read_bytes())["status"], "blocked")
@@ -313,7 +344,10 @@ class FurnaceTests(unittest.TestCase):
             "import unittest\nclass Smoke(unittest.TestCase):\n    def test_synthetic(self):\n"
             "        self.assertEqual(2 + 2, 4)\n"
         )
-        op = furnace.Operation.load({**self.config, "client_checkout": str(checkout), "commit": self.commit_all()})
+        op = furnace.Operation.load({
+            **self.config, "client_checkout": str(checkout), "commit": self.commit_all(),
+            "job_id": operation_id("controller", "campaign", "wire", "verify", 1),
+        })
         native = furnace.ToadRemote(op)  # Checks local pins. The real client transport is never called.
         location = checkout / "tests/test_furnace_loopback.py"
         spec = importlib.util.spec_from_file_location("furnace_upstream_loopback", location)
@@ -331,12 +365,15 @@ class FurnaceTests(unittest.TestCase):
 
                 with tempfile.TemporaryDirectory() as scratch:
                     _, source = furnace.seal_source(op, Path(scratch))
-                binding = furnace.SubmissionBinding("d" * 64, source["archive_sha256"], self.ALICE,
-                                                    int(time.time()) + 90)
+                op.state_dir.mkdir(mode=0o700)
+                grant = Grant(op, "campaign", "wire", "verify", 1, "controller", self.ALICE, "wire-fixture",
+                              source["archive_sha256"], "d" * 64, int(time.time()) + 90)
+                binding = submission_binding(furnace.encode(grant.proposal_fields()), grant,
+                                             principal="controller", now=int(time.time()))
                 sent = furnace.run(op, "submit", client, binding=binding)
                 self.assertEqual(sent["status"], "unknown_effect")
-                self.assertEqual(self.job(JOB_ID)["spec"], op.spec(sent["source"]))
-                self.settle(JOB_ID, "SUCCEEDED")
+                self.assertEqual(self.job(op.job_id)["spec"], op.spec(sent["source"]))
+                self.settle(op.job_id, "SUCCEEDED")
                 self.assertEqual(furnace.run(op, "collect", client, binding=binding)["status"],
                                  "collected_review_required")
                 self.assertEqual(calls.count("submit"), 1)
