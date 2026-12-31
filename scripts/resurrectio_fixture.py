@@ -17,7 +17,6 @@ class EngineeringFixture:
     files: dict[str, str]
     cases: tuple[tuple[str, str], ...]
     edit: str
-    solution: str
 
 
 NORMALIZE = EngineeringFixture(
@@ -27,7 +26,7 @@ NORMALIZE = EngineeringFixture(
     {"main.py": 'import sys\n\nprint("UNQUALIFIED")\n'},
     (("flash\n", "RESURRECTIO FLASH\n"), ("  R420 ok  \n", "RESURRECTIO R420 OK\n"),
      ("a-z\n", "RESURRECTIO A-Z\n")),
-    "main.py", 'import sys\n\nprint("RESURRECTIO " + sys.stdin.readline().strip().upper())\n',
+    "main.py",
 )
 INVENTORY = EngineeringFixture(
     "Fix inventory.py to calculate a line total as quantity multiplied by unit price in cents. "
@@ -35,8 +34,10 @@ INVENTORY = EngineeringFixture(
     {"main.py": "import sys\nfrom inventory import total\n\nprint(total(*map(int, sys.stdin.readline().split())))\n",
      "inventory.py": "def total(quantity, price_cents):\n    return quantity + price_cents\n"},
     (("5 115\n", "575\n"), ("0 799\n", "0\n"), ("-3 225\n", "-675\n")),
-    "inventory.py", "def total(quantity, price_cents):\n    return quantity * price_cents\n",
+    "inventory.py",
 )
+NORMALIZE_SOLUTION = 'import sys\n\nprint("RESURRECTIO " + sys.stdin.readline().strip().upper())\n'
+INVENTORY_SOLUTION = "def total(quantity, price_cents):\n    return quantity * price_cents\n"
 
 
 def write_json(path: Path, value: dict) -> None:
@@ -87,16 +88,41 @@ def prepare(output: Path, run_id: str, port: int, mode: str = "direct",
     return manifest
 
 
+def prepare_furnace(output: Path) -> dict:
+    repo = output.resolve()
+    repo.mkdir(mode=0o700)
+    git(repo, "init", "--quiet", "--object-format=sha1", "--template=")
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_inventory.py").write_text(
+        "import unittest\nfrom inventory import total\n\n"
+        "class InventoryTest(unittest.TestCase):\n"
+        "    def test_purchase_and_return(self):\n"
+        "        self.assertEqual(total(5, 115), 575)\n"
+        "        self.assertEqual(total(-3, 225), -675)\n", encoding="utf-8")
+    source = repo / "inventory.py"
+    source.write_text(INVENTORY.files["inventory.py"], encoding="utf-8")
+    git(repo, "add", "--", "inventory.py", "tests/test_inventory.py")
+    git(repo, "commit", "--quiet", "-m", "Synthetic Furnace red control")
+    red = git(repo, "rev-parse", "HEAD")
+    source.write_text(INVENTORY_SOLUTION, encoding="utf-8")
+    git(repo, "commit", "--quiet", "-m", "Synthetic Furnace passing fixture", "--", "inventory.py")
+    return {"repo": str(repo), "passing_commit": git(repo, "rev-parse", "HEAD"), "failing_commit": red}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="new local fixture directory")
     parser.add_argument("--id", default="synthetic-smoke-1")
     parser.add_argument("--port", type=int, default=11434)
+    parser.add_argument("--furnace", action="store_true", help="create only committed catalog fixtures")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("port must be between 1 and 65535")
     try:
-        print(prepare(args.output, args.id, args.port))
+        if args.furnace:
+            print(json.dumps(prepare_furnace(args.output), sort_keys=True))
+        else:
+            print(prepare(args.output, args.id, args.port))
     except (OSError, subprocess.SubprocessError) as exc:
         parser.exit(1, f"fixture creation failed: {exc}\n")
     return 0

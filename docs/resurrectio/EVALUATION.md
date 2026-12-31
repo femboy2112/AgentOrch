@@ -20,7 +20,30 @@ checks purchase, zero-quantity and return behavior. The model-facing file grants
 oracles. The negative controls are a no-op, an overfit mutation that passes just the first
 vector, a write outside the task capability, and an incomplete tool turn. Each trial checks
 the exact outcome and committed write set. Fixture solutions are scripted and the corpus is
-public. Use a separately approved corpus with sealed operator-managed oracles for a live holdout.
+public.
+
+## Operator holdouts
+
+Prepare a private holdout pack before tuning. Supply a local file containing exactly 32 bytes
+from the operator's random source and use a new directory.
+
+```sh
+python -m scripts.resurrectio_holdout --seed-file "$HOLDOUT_SEED" --output "$HOLDOUT_PACK"
+```
+
+The pack contains two committed engineering tasks with different objectives from replay.
+Reservation accounting clamps remaining capacity across bookings and returns. Work-queue ordering
+must preserve the input order of equal-priority labels. Each task has seven independently
+constructed oracle vectors with fixed boundary cases and operator-seeded cases. Each oracle lives
+outside its source repository and manifest grants. `index.json` records the source commits and
+manifest/oracle digests without copying the seed or vectors. Retain the private seed and exact
+generator revision to reproduce the oracles. Approve the synthetic source and individual live
+requests separately before running the indexed manifests. Keep pack results sealed until the
+predeclared evaluation is complete. The fixture families and generator are reviewable source.
+These tasks exercise the synthetic protocol and verifier; real-repository generalization requires
+a separate corpus and run.
+
+## Cloud observations
 
 The first replay reached the strict CLI and exposed `Journal.record() got multiple values for
 argument 'detail'`. It hit the journal's first status change before any inference request. The
@@ -45,7 +68,7 @@ are single Cloud observations and give no estimate of Flash solve rate, throughp
 concurrency. All source checkouts remained clean. The unauthorized path and incomplete stream
 committed zero writes.
 
-In the same Cloud workspace the five deployment tests passed. Running
+In the same Cloud workspace the first five deployment tests passed. Running
 `python -m scripts.resurrectio_preflight --state-dir STATE --confirm-durable` with a private
 directory on the workspace overlay returned 1 as expected. The real Bubblewrap sandbox probe,
 cgroup v2 and platform checks passed. The overlay failed the deployment volume check.

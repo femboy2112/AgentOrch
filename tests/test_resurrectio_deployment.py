@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from agy_orchestrator.resurrectio.spec import Task
-from scripts import resurrectio_fixture, resurrectio_preflight
+from scripts import resurrectio_fixture, resurrectio_holdout, resurrectio_preflight
 
 
 class PreflightTests(unittest.TestCase):
@@ -63,6 +63,39 @@ class PreflightTests(unittest.TestCase):
 
 
 class FixtureTests(unittest.TestCase):
+    def test_holdout_oracles_are_private_reproducible_and_seed_specific(self):
+        with tempfile.TemporaryDirectory() as path:
+            base = Path(path)
+            seeds = (b"a" * 32, b"a" * 32, b"b" * 32)
+            packs = []
+            for index, seed in enumerate(seeds):
+                path = resurrectio_holdout.prepare_pack(base / str(index), seed)
+                pack = json.loads(path.read_text())
+                packs.append(pack["tasks"])
+                for item in pack["tasks"]:
+                    manifest_path = path.parent / item["manifest"]
+                    raw = manifest_path.read_bytes()
+                    task = Task.parse(raw)
+                    self.assertEqual(hashlib.sha256(raw).hexdigest(), item["manifest_sha256"])
+                    self.assertEqual(task.oracle.sha256, item["oracle_sha256"])
+                    self.assertNotIn(task.repository, task.oracle.path.parents)
+                    self.assertEqual(len(task.oracle.cases), 7)
+                    self.assertEqual(task.oracle.path.stat().st_mode & 0o777, 0o400)
+                    self.assertNotIn("oracle.json", resurrectio_fixture.git(task.repository, "ls-files"))
+            for first, repeat, second in zip(*packs):
+                self.assertEqual(first["commit"], second["commit"])
+                self.assertEqual(first["oracle_sha256"], repeat["oracle_sha256"])
+                self.assertNotEqual(first["oracle_sha256"], second["oracle_sha256"])
+
+    def test_furnace_fixture_pins_red_and_green_commits_with_identical_tests(self):
+        with tempfile.TemporaryDirectory() as path:
+            repo = Path(path) / "furnace"
+            fixture = resurrectio_fixture.prepare_furnace(repo)
+            red, green = fixture["failing_commit"], fixture["passing_commit"]
+            self.assertEqual(resurrectio_fixture.git(repo, "rev-parse", "HEAD"), green)
+            self.assertEqual(resurrectio_fixture.git(repo, "diff", "--name-only", red, green), "inventory.py")
+            self.assertEqual(resurrectio_fixture.git(repo, "status", "--porcelain"), "")
+
     def test_fixture_uses_reproducible_source_and_separate_oracle(self):
         with tempfile.TemporaryDirectory() as path:
             base = Path(path)

@@ -44,16 +44,16 @@ class Trial:
 
 
 TRIALS = (
-    Trial("pair-1-a", "direct", fixture.NORMALIZE.solution, expected_status="review_required"),
-    Trial("pair-1-b", "feedback", fixture.NORMALIZE.solution, expected_status="review_required"),
-    Trial("pair-2-b", "feedback", fixture.INVENTORY.solution, path="inventory.py",
+    Trial("pair-1-a", "direct", fixture.NORMALIZE_SOLUTION, expected_status="review_required"),
+    Trial("pair-1-b", "feedback", fixture.NORMALIZE_SOLUTION, expected_status="review_required"),
+    Trial("pair-2-b", "feedback", fixture.INVENTORY_SOLUTION, path="inventory.py",
           expected_status="review_required", engineering=fixture.INVENTORY),
-    Trial("pair-2-a", "direct", fixture.INVENTORY.solution, path="inventory.py",
+    Trial("pair-2-a", "direct", fixture.INVENTORY_SOLUTION, path="inventory.py",
           expected_status="review_required", engineering=fixture.INVENTORY),
     Trial("no-op", "direct", None),
     Trial("single-case-overfit", "direct", 'print("RESURRECTIO FLASH")\n'),
     Trial("out-of-scope", "direct", 'print("forbidden")\n', path="unapproved.py"),
-    Trial("truncated-turn", "direct", fixture.NORMALIZE.solution, complete=False,
+    Trial("truncated-turn", "direct", fixture.NORMALIZE_SOLUTION, complete=False,
           expected_status="unknown_effect"),
 )
 

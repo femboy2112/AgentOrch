@@ -70,8 +70,11 @@ After owner approval for a hardware probe, use the enrolled job-only identity an
 state. Stop on missing enrollment, ownership mismatch, changed host key, heat, ECC, safe mode or
 resource pressure. An installed-image mismatch goes back to the operator.
 
-Use a separate approved committed synthetic repository with a discriminating positive/negative
-test for this drill. The adapter takes an operator-authored JSON file containing `schema: 1`,
+Prepare a separate synthetic repository with `python3 scripts/resurrectio_fixture.py --furnace
+--output "$FURNACE_REPO"`. This command runs offline and emits two commits with the same tests and
+separate red and green implementations. Pin `passing_commit` for the first approved drill. Use the
+red control only for a separately approved submission with a fresh job ID. The adapter takes an
+operator-authored JSON file containing `schema: 1`,
 absolute `client_checkout`, private persistent `state_dir`, approved absolute `repo`, full `commit`,
 unique 32-hex `job_id`, `recipe`, typed `params`, `wall_seconds` and `required_outputs`. For
 `python-unittest`, use `{"testdir": "tests"}` for `params`, an empty output list, and review its
