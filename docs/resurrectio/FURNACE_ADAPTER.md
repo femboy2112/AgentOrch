@@ -73,8 +73,16 @@ archive bytes, the job-only principal and grant expiry. The original intent reco
 `recover_binding` loads the original approved descriptor for status or collection after expiry. The adapter
 refuses a changed binding and never resends an existing intent.
 
-The server-side admission deadline remains open. The pinned client can spend time repacking and reconciling
-an earlier job before uploading. This evidence covers expiry through client launch. Real bound submissions
-remain held until expiry is also enforced at the transport boundary. There is no model-facing submit route.
-Collection remains `collected_review_required` until a separate verifier and NAS custody check attach their
-evidence. The real restricted-key and NAS qualification is separate from the local pipe fixture.
+The pinned client lacks a reviewed transport deadline, so it refuses a bound submit before client contact
+or creation of a send intent. The adapter forwards the exact grant expiry to the candidate client's
+`submit --send-before` as UTC when the controller supplies a fixture client that supports it. An exact
+cutoff refusal with the original job ID records that this attempt wrote no bytes. A disconnect or a
+response without an authoritative status leaves the intent unknown. Reconcile the original ID in either case.
+
+The proposed ToadstoolOS cutoff source is `30670409785f33381b626a4a4b8af2c4f59ff38a`. It is selectable
+only by the offline wire test through `AGY_TOADSTOOL_CUTOFF_FIXTURE`. The scoped fixture uses a simulated
+job principal and local pipe. It covers an expired client-side attempt and lost reply on a valid send.
+Unbound operator submissions keep the existing client contract. Live bound use still needs a reviewed
+pin reconciliation, server-side admission timing, and physical scoped qualification. There is no model-facing
+submit route. Collection remains `collected_review_required` until a separate verifier and NAS custody check
+attach their evidence.

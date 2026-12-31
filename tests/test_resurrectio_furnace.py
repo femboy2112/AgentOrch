@@ -1,5 +1,6 @@
 """Offline contract evidence for the operator-only Furnace adapter."""
 
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -9,7 +10,9 @@ import tempfile
 import time
 import unittest
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from unittest.mock import patch
@@ -21,6 +24,7 @@ from agy_orchestrator.execution.furnace_handoff import (
 
 JOB_ID = "672359cc1ce79889dac1dd696e4ef5ac"
 PRINCIPAL = "bd751c37ecaaaf1e"
+CUTOFF_FIXTURE_COMMIT = "30670409785f33381b626a4a4b8af2c4f59ff38a"
 
 
 class FakeRemote:
@@ -33,6 +37,8 @@ class FakeRemote:
         self.state = "RUNNING"
         self.reason = None
         self.disconnected = False
+        self.supports_send_cutoff = True
+        self.cutoff_refusal = None
         self.collect_code = 0
         self.log = b"\nRan 1 test in 0.001s\n\nOK\n"
         self.outputs = {}
@@ -57,6 +63,8 @@ class FakeRemote:
             self.sealed_tracked_content = (repo / "source.txt").read_text()
             if self.disconnected:
                 raise subprocess.TimeoutExpired("fake scoped send", 1)
+            if self.cutoff_refusal is not None:
+                return self.cutoff_refusal
         if action == "cancel":
             self.state = "CANCELED"
         if action == "collect":
@@ -110,14 +118,14 @@ class FurnaceTests(unittest.TestCase):
         self.git("-c", "user.name=Furnace fixture", "-c", "user.email=fixture@invalid", "commit", "-qm", "fixture")
         return self.git("rev-parse", "HEAD").strip()
 
-    def bound_fixture(self, *, principal=PRINCIPAL, archive_sha256=None):
+    def bound_fixture(self, *, principal=PRINCIPAL, archive_sha256=None, attempt=1):
         op = furnace.Operation.load({
-            **self.config, "job_id": operation_id("controller", "campaign", "task", "verify", 1),
+            **self.config, "job_id": operation_id("controller", "campaign", "task", "verify", attempt),
         })
-        op.state_dir.mkdir(mode=0o700)
+        op.state_dir.mkdir(mode=0o700, exist_ok=True)
         with tempfile.TemporaryDirectory() as scratch:
             _, source = furnace.seal_source(op, Path(scratch))
-        grant = Grant(op, "campaign", "task", "verify", 1, "controller", principal, "synthetic",
+        grant = Grant(op, "campaign", "task", "verify", attempt, "controller", principal, "synthetic",
                       archive_sha256 or source["archive_sha256"], "d" * 64, int(time.time()) + 90)
         return grant, FakeRemote(op)
 
@@ -137,6 +145,14 @@ class FurnaceTests(unittest.TestCase):
         with self.assertRaisesRegex(furnace.FurnaceError, "furnace_principal_changed"):
             furnace.run(grant.operation, "submit", fake, binding=self.bind(grant))
         self.assertEqual([call[0] for call in fake.calls], ["doctor", "ready"])
+        self.assertFalse(fake.record_path.exists())
+
+    def test_bound_grant_refuses_legacy_transport_without_contact(self):
+        grant, fake = self.bound_fixture()
+        fake.supports_send_cutoff = False
+        with self.assertRaisesRegex(furnace.FurnaceError, "reviewed_transport_cutoff_required"):
+            furnace.run(grant.operation, "submit", fake, binding=self.bind(grant))
+        self.assertEqual(fake.calls, [])
         self.assertFalse(fake.record_path.exists())
 
     def test_cannot_use_prepared_binding_with_a_different_operation(self):
@@ -162,6 +178,9 @@ class FurnaceTests(unittest.TestCase):
         fake.disconnected = True
         sent = furnace.run(op, "submit", fake, binding=self.bind(grant))
         self.assertEqual(sent["status"], "unknown_effect")
+        submission = next(args for args in fake.calls if args[0] == "submit")
+        self.assertEqual(submission[-2], "--send-before")
+        self.assertEqual(datetime.fromisoformat(submission[-1]).timestamp(), grant.expires_at)
         fake.state = "SUCCEEDED"
         with self.assertRaisesRegex(furnace.FurnaceError, "operation_requires_prepared_binding"):
             furnace.run(op, "collect", fake)
@@ -190,12 +209,32 @@ class FurnaceTests(unittest.TestCase):
         self.assertNotIn("submit", [call[0] for call in fake.calls])
         self.assertEqual(furnace.decode(fake.record_path.read_bytes())["status"], "blocked")
 
+    def test_only_exact_local_cutoff_refusal_proves_this_attempt_did_not_send(self):
+        for attempt, matching in enumerate((True, False), start=1):
+            with self.subTest(matching=matching):
+                grant, fake = self.bound_fixture(attempt=attempt)
+                op = grant.operation
+                reported = op.job_id if matching else "0" * 32
+                fake.cutoff_refusal = (1, (
+                    f"SEND_CUTOFF  {reported}: this attempt stopped before writing any job bytes. "
+                    f"Check status {reported} for an earlier attempt.\n"
+                ).encode())
+                binding = self.bind(grant)
+                sent = furnace.run(op, "submit", fake, binding=binding)
+                expected = ("blocked", "handoff_transport_cutoff") if matching else (
+                    "unknown_effect", "no_authoritative_remote_status")
+                self.assertEqual((sent["status"], sent["reason"]), expected)
+                with self.assertRaisesRegex(furnace.FurnaceError, "existing_intent_resume_with_status"):
+                    furnace.run(op, "submit", fake, binding=binding)
+                self.assertEqual([call[0] for call in fake.calls].count("submit"), 1)
+
     def test_exact_named_commit_is_sent_once_and_checked_collection_survives_restart(self):
         op = furnace.Operation.load(self.config)
         fake = FakeRemote(op)
         (self.repo / "source.txt").write_text("unapproved dirty edit\n")
         sent = furnace.run(op, "submit", fake)
         self.assertEqual(sent["status"], "running")
+        self.assertNotIn("--send-before", fake.calls[-1])
         self.assertEqual(fake.sealed_tracked_content, "reviewed commit\n")
         self.assertEqual(sent["source"]["commit"], self.commit)
         self.assertEqual(fake.record_path.stat().st_mode & 0o777, 0o600)
@@ -338,6 +377,19 @@ class FurnaceTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("AGY_TOADSTOOL_CHECKOUT"), "requires reviewed ToadstoolOS checkout")
     def test_reviewed_client_and_server_over_the_upstream_fake_transport(self):
         checkout = Path(os.environ["AGY_TOADSTOOL_CHECKOUT"]).resolve()
+        self.check_wire(checkout)
+
+    @unittest.skipUnless(os.getenv("AGY_TOADSTOOL_CUTOFF_FIXTURE"), "requires exact proposed cutoff fixture")
+    def test_candidate_client_recovers_bound_send_after_lost_reply(self):
+        checkout = Path(os.environ["AGY_TOADSTOOL_CUTOFF_FIXTURE"]).resolve()
+        self.check_wire(checkout, bound=True)
+
+    @unittest.skipUnless(os.getenv("AGY_TOADSTOOL_CUTOFF_FIXTURE"), "requires exact proposed cutoff fixture")
+    def test_candidate_client_cutoff_prevents_submit_after_adapter_clock_check(self):
+        checkout = Path(os.environ["AGY_TOADSTOOL_CUTOFF_FIXTURE"]).resolve()
+        self.check_wire(checkout, bound=True, expired=True)
+
+    def check_wire(self, checkout, *, bound=False, expired=False):
         fixture = self.repo / "tests"
         fixture.mkdir()
         (fixture / "test_smoke.py").write_text(
@@ -348,7 +400,13 @@ class FurnaceTests(unittest.TestCase):
             **self.config, "client_checkout": str(checkout), "commit": self.commit_all(),
             "job_id": operation_id("controller", "campaign", "wire", "verify", 1),
         })
-        native = furnace.ToadRemote(op)  # Checks local pins. The real client transport is never called.
+        if bound:
+            self.assertEqual(furnace.git(checkout, "rev-parse", "HEAD").decode().strip(), CUTOFF_FIXTURE_COMMIT)
+            self.assertEqual(furnace.git(checkout, "status", "--porcelain", "--untracked-files=all"), b"")
+            key_options = ()
+        else:
+            native = furnace.ToadRemote(op)
+            key_options = native.command[3:]
         location = checkout / "tests/test_furnace_loopback.py"
         spec = importlib.util.spec_from_file_location("furnace_upstream_loopback", location)
         upstream = importlib.util.module_from_spec(spec)
@@ -359,18 +417,31 @@ class FurnaceTests(unittest.TestCase):
                 calls = []
 
                 def client(args):
-                    code, stdout, stderr, sent = self.by(self.ALICE, *native.command[3:], *args, lose="submit")
+                    code, stdout, stderr, sent = self.by(self.ALICE, *key_options, *args, lose="submit")
                     calls.extend(sent)
                     return code, (stdout + stderr).encode()
 
-                with tempfile.TemporaryDirectory() as scratch:
-                    _, source = furnace.seal_source(op, Path(scratch))
-                op.state_dir.mkdir(mode=0o700)
-                grant = Grant(op, "campaign", "wire", "verify", 1, "controller", self.ALICE, "wire-fixture",
-                              source["archive_sha256"], "d" * 64, int(time.time()) + 90)
-                binding = submission_binding(furnace.encode(grant.proposal_fields()), grant,
-                                             principal="controller", now=int(time.time()))
-                sent = furnace.run(op, "submit", client, binding=binding)
+                client.supports_send_cutoff = bound
+                binding = None
+                clock = contextlib.nullcontext()
+                if bound:
+                    with tempfile.TemporaryDirectory() as scratch:
+                        _, source = furnace.seal_source(op, Path(scratch))
+                    op.state_dir.mkdir(mode=0o700, exist_ok=True)
+                    expires = int(time.time()) + (-10 if expired else 90)
+                    grant = Grant(op, "campaign", "wire", "verify", 1, "controller", self.ALICE, "wire-fixture",
+                                  source["archive_sha256"], "d" * 64, expires)
+                    binding = submission_binding(furnace.encode(grant.proposal_fields()), grant,
+                                                 principal="controller", now=expires - 1)
+                    if expired:
+                        clock = mock.patch.object(furnace, "time", SimpleNamespace(time=lambda: expires - 1))
+                with clock:
+                    sent = furnace.run(op, "submit", client, binding=binding)
+                if expired:
+                    self.assertEqual((sent["status"], sent["reason"]), ("blocked", "handoff_transport_cutoff"))
+                    self.assertNotIn("submit", calls)
+                    self.assertEqual(self.launches(), [])
+                    return
                 self.assertEqual(sent["status"], "unknown_effect")
                 self.assertEqual(self.job(op.job_id)["spec"], op.spec(sent["source"]))
                 self.settle(op.job_id, "SUCCEEDED")
