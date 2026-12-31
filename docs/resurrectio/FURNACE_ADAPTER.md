@@ -50,3 +50,22 @@ AGY_TOADSTOOL_CHECKOUT=/workspace/femboy2112/toadstoolos \
 From ToadstoolOS, `python -B -m unittest discover -s tests -p test_furnace_spec.py -v` passed 11 tests and `python -B -m unittest discover -s tests -p test_furnace_collect.py -v` passed 8 tests. `/usr/bin/python3 -IB scripts/mycelium/toad-remote {ready,submit,collect} --help` was inspected one verb at a time. The ToadstoolOS worktree stayed clean.
 
 **NOT_RUN** on the physical R420. Job-only enrollment, `doctor`, `ready`, submission, checked collection, cancellation, retention cleanup, kernel isolation, boot interruption and thermal/lease behavior require actual access and operator approval. The fake transport runs a trusted synthetic fixture and does not establish deployed sandbox behavior.
+
+## HEPHAESTUS offline handoff
+
+`agy_orchestrator.execution.furnace_handoff` prepares a version-one descriptor against a controller-owned
+`Grant`. Create the adapter `Operation` with `Operation.load` on the operator side. The handoff uses one
+stable Furnace ID per principal, campaign, task, node and attempt. The descriptor binds the exact commit,
+sealed archive digest, client and catalog identities, recipe, limits, output set, verifier and NAS custody
+requirement. The controller supplies its independently authenticated principal and current time outside
+the proposal. Prepared records contain opaque IDs and digests. The operator's checkout and state
+paths stay on the operator side.
+
+An exact repeat reads back the original prepared record. A conflicting binding for the same attempt
+is refused. Malformed, mismatched and expired proposals leave no prepared record. The offline check is
+`python3 -B -m unittest discover -s tests -p test_furnace_handoff.py -v`.
+
+The handoff is an inert spool entry. It does not submit a job, confer authority or verify any effect. The
+separate broker must recheck current grant/revocation and the actual sealed archive before a send, link
+the operator adapter's durable original ID, and reconcile its receipt, independent verifier and confirmed
+NAS custody before recording acceptance.
