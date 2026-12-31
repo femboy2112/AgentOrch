@@ -5,8 +5,11 @@ import hashlib
 import json
 import os
 import re
+import signal
 import stat
 import subprocess
+import time
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -24,6 +27,8 @@ RELATIVE = re.compile(r"[a-zA-Z0-9_.-]+(?:/[a-zA-Z0-9_.-]+)*\Z")
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 GIT = "/usr/bin/git"
+PREPARATION_POLL_SECONDS = 0.015
+GIT_SECONDS = 5
 
 
 class Refused(RuntimeError):
@@ -201,23 +206,77 @@ def _oracle(spec, repository: Path, paths: frozenset[str]) -> Oracle:
     return Oracle(path, sha256, entrypoint, tuple(cases))
 
 
-def _git(repository: Path, *args: str) -> bytes:
+def remaining(deadline, cancel, *, operation):
+    """Check cancellation, then measure time against an optional absolute monotonic deadline."""
+    if cancel is not None and cancel():
+        from .state import Cancelled
+
+        raise Cancelled(f"{operation} cancelled")
+    return float("inf") if deadline is None else deadline - time.monotonic()
+
+
+def preparation_output(command, *, env, deadline, cancel, timeout, operation):
+    """Capture a trusted preparation subprocess within both its local cap and the run's deadline."""
+    limit = time.monotonic() + timeout
+    if deadline is not None:
+        limit = min(limit, deadline)
+
+    def time_left():
+        left = remaining(limit, cancel, operation=operation)
+        if left <= 0:
+            raise subprocess.TimeoutExpired(command, timeout)
+        return left
+
+    time_left()
+    process = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        while True:
+            left = time_left()
+            try:
+                stdout, _ = process.communicate(timeout=min(PREPARATION_POLL_SECONDS, left)
+                                                if cancel is not None else left)
+            except subprocess.TimeoutExpired:
+                continue
+            time_left()
+            if process.returncode:
+                raise subprocess.CalledProcessError(process.returncode, command)
+            return stdout
+    finally:
+        try:
+            if process.poll() is None:
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                with suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=2)
+        finally:
+            process.stdout.close()
+
+
+def _git(repository: Path, *args: str, deadline=None, cancel=None) -> bytes:
     # Git plumbing reads pinned objects without checkout filters, hooks or remote access.
     env = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "LC_ALL": "C",
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
            "GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1",
            "GIT_LITERAL_PATHSPECS": "1", "GIT_ALLOW_PROTOCOL": ""}
     try:
-        return subprocess.run([GIT, "-C", str(repository), *args], env=env, check=True,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5).stdout
+        return preparation_output([GIT, "-C", str(repository), *args], env=env, deadline=deadline,
+                                  cancel=cancel, timeout=GIT_SECONDS, operation="source preparation")
+    except subprocess.TimeoutExpired as exc:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise Refused("source preparation deadline exceeded") from exc
+        raise Refused("unable to read pinned Git objects") from exc
     except (subprocess.SubprocessError, OSError) as exc:
         raise Refused("unable to read pinned Git objects") from exc
 
 
-def source_files(task: Task) -> dict[str, bytes]:
-    if _git(task.repository, "cat-file", "-t", task.commit) != b"commit\n":
+def source_files(task: Task, *, deadline=None, cancel=None) -> dict[str, bytes]:
+    def git(*args):
+        return _git(task.repository, *args, deadline=deadline, cancel=cancel)
+
+    if git("cat-file", "-t", task.commit) != b"commit\n":
         raise Refused("requested Git object is not a commit")
-    tree = _git(task.repository, "ls-tree", "-z", task.commit, "--", *sorted(task.paths))
+    tree = git("ls-tree", "-z", task.commit, "--", *sorted(task.paths))
     files = {}
     total = 0
     for item in tree.rstrip(b"\0").split(b"\0") if tree else ():
@@ -226,11 +285,11 @@ def source_files(task: Task) -> dict[str, bytes]:
         path = name.decode("ascii")
         if path not in task.paths or kind != "blob" or mode not in ("100644", "100755"):
             raise Refused("scope includes a symlink, submodule, directory or special node")
-        size = int(_git(task.repository, "cat-file", "-s", oid))
+        size = int(git("cat-file", "-s", oid))
         total += size
         if size > MAX_FILE or total > MAX_SOURCE_BYTES:
             raise Refused("Git source exceeds the file or tree byte budget")
-        content = _git(task.repository, "cat-file", "blob", oid)
+        content = git("cat-file", "blob", oid)
         try:
             content.decode("utf-8")
         except UnicodeDecodeError as exc:
@@ -240,6 +299,8 @@ def source_files(task: Task) -> dict[str, bytes]:
         raise Refused("read grant does not exist at the pinned source commit")
     if any(oracle.entrypoint not in files for oracle in (task.oracle, *(n.oracle for n in task.graph))):
         raise Refused("oracle entrypoint must exist in the pinned source")
+    if remaining(deadline, cancel, operation="source preparation") <= 0:
+        raise Refused("source preparation deadline exceeded")
     return files
 
 

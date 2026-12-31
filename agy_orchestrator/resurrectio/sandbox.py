@@ -12,8 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .spec import MAX_CASE_BYTES, Refused, digest
-from .state import Cancelled
+from .spec import MAX_CASE_BYTES, Refused, digest, preparation_output, remaining
 
 BWRAP = "/usr/bin/bwrap"
 PRLIMIT = "/usr/bin/prlimit"
@@ -41,6 +40,13 @@ class VerifierUnavailable(Refused):
     """The configured kernel boundary or verifier could not run."""
 
 
+def _time_left(deadline, cancel, message):
+    left = remaining(deadline, cancel, operation="verifier")
+    if left <= 0:
+        raise VerifierUnavailable(message)
+    return left
+
+
 def _seccomp() -> bytes:
     # struct sock_filter: opcode, jump-if-true, jump-if-false, operand.
     insns = [
@@ -60,22 +66,27 @@ def _seccomp() -> bytes:
 class Sandbox:
     """No host fallback and no candidate process sharing the trusted oracle."""
 
-    def __init__(self, scratch: Path):
+    def __init__(self, scratch: Path, *, deadline=None, cancel=None):
+        _time_left(deadline, cancel, "verifier preparation deadline exceeded")
         if platform.system() != "Linux" or platform.machine() != "x86_64" or os.getuid() == 0:
             raise VerifierUnavailable("requires unprivileged x86_64 Linux")
         if not all(os.access(path, os.X_OK) for path in (BWRAP, PRLIMIT, PYTHON)):
             raise VerifierUnavailable("requires system Bubblewrap, prlimit and Python 3")
         try:
-            version = subprocess.run(
+            version = preparation_output(
                 [PYTHON, "-IS", "-c", "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"],
-                env=HOST_ENV, capture_output=True, check=True, timeout=5,
-            ).stdout.decode("ascii").strip()
+                env=HOST_ENV, deadline=deadline, cancel=cancel, timeout=CASE_SECONDS, operation="verifier",
+            ).decode("ascii").strip()
+        except subprocess.TimeoutExpired as exc:
+            _time_left(deadline, cancel, "verifier preparation deadline exceeded")
+            raise VerifierUnavailable("unable to inspect verifier Python") from exc
         except (OSError, subprocess.SubprocessError) as exc:
             raise VerifierUnavailable("unable to inspect verifier Python") from exc
         self.stdlib = f"/usr/lib/python{version}"
         self.scratch = scratch
         if not all(Path(path).is_dir() for path in (self.stdlib, "/usr/lib/x86_64-linux-gnu", "/lib64")):
             raise VerifierUnavailable("unsupported Python system library layout")
+        _time_left(deadline, cancel, "verifier preparation deadline exceeded")
 
     def _command(self, tree, policy, status, code, args):
         return [
@@ -96,10 +107,8 @@ class Sandbox:
         ]
 
     def _run(self, tree, code, args, stdin, deadline, cancel):
-        if cancel():
-            raise Cancelled("verifier cancelled")
-        if time.monotonic() >= deadline:
-            raise VerifierUnavailable("verifier deadline exceeded before execution")
+        until = min(deadline, time.monotonic() + CASE_SECONDS)
+        _time_left(until, cancel, "verifier deadline exceeded before execution")
         try:
             with (
                 tempfile.TemporaryFile(dir=self.scratch) as input_file,
@@ -111,19 +120,16 @@ class Sandbox:
                 input_file.seek(0)
                 policy.write(_seccomp())
                 policy.seek(0)
+                _time_left(until, cancel, "verifier deadline exceeded before execution")
                 proc = subprocess.Popen(
                     self._command(tree, policy.fileno(), status.fileno(), code, args),
                     env=HOST_ENV, stdin=input_file, stdout=output, stderr=subprocess.DEVNULL,
                     pass_fds=(policy.fileno(), status.fileno()), start_new_session=True,
                 )
                 try:
-                    until = min(deadline, time.monotonic() + CASE_SECONDS)
                     while proc.poll() is None:
-                        if cancel():
-                            raise Cancelled("verifier cancelled")
-                        if time.monotonic() >= until:
-                            raise VerifierUnavailable("verifier wall time exceeded")
-                        time.sleep(0.015)
+                        left = _time_left(until, cancel, "verifier wall time exceeded")
+                        time.sleep(min(0.015, left))
                 finally:
                     if proc.poll() is None:
                         try:
@@ -131,6 +137,7 @@ class Sandbox:
                         except ProcessLookupError:
                             pass
                         proc.wait(timeout=2)
+                _time_left(until, cancel, "verifier wall time exceeded")
                 status.seek(0)
                 records = [json.loads(line) for line in status.read(4096).splitlines()]
                 if (len(records) != 2 or "net-namespace" not in records[0]
@@ -146,11 +153,12 @@ class Sandbox:
                 raw = output.read(OUTPUT_BYTES + 1)
                 if len(raw) >= OUTPUT_BYTES:
                     raise VerifierUnavailable("verifier produced excessive output")
+                _time_left(until, cancel, "verifier wall time exceeded")
                 return code, raw
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             raise VerifierUnavailable("sandbox setup or attestation failed") from exc
 
-    def probe(self):
+    def probe(self, *, deadline=None, cancel=None):
         code = """import os, socket
 from pathlib import Path
 assert not Path('/home').exists()
@@ -170,8 +178,12 @@ for denied in (socket.socket, os.fork):
     raise SystemExit(4)
 print('sandbox-ready')
 """
+        if deadline is None:
+            deadline = time.monotonic() + CASE_SECONDS
+        _time_left(deadline, cancel, "verifier deadline exceeded before probe")
         with tempfile.TemporaryDirectory(dir=self.scratch) as blank:
-            status, raw = self._run(Path(blank), code, [], b"", time.monotonic() + CASE_SECONDS, lambda: False)
+            status, raw = self._run(Path(blank), code, [], b"", deadline, cancel)
+        _time_left(deadline, cancel, "verifier deadline exceeded during probe")
         if status or raw != b"sandbox-ready\n":
             raise VerifierUnavailable("sandbox negative controls failed")
 

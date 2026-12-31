@@ -488,12 +488,12 @@ class Run:
         return actual
 
     def _work(self, task, deadline):
-        base = source_files(task)
+        base = source_files(task, deadline=deadline, cancel=self.stop)
         baseline = self.journal.get("baseline")
         if baseline is not None and baseline["tree_sha256"] != tree_digest(base):
             raise Uncertain("pinned source tree changed")
-        sandbox = Sandbox(self.root)
-        sandbox.probe()
+        sandbox = Sandbox(self.root, deadline=deadline, cancel=self.stop)
+        sandbox.probe(deadline=deadline, cancel=self.stop)
         if baseline is None:
             if not (self.root / "baseline").exists():
                 snapshot(self.root, "baseline", base, task.paths)
