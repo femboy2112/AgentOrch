@@ -68,9 +68,10 @@ def runtime_identity() -> str:
     package = runtime.parent
     paths = {
         name: runtime / f"{name}.py"
-        for name in ("cli", "graph", "runtime", "sandbox", "spec", "state")
+        for name in ("cli", "graph", "joined", "runtime", "sandbox", "spec", "state")
     }
     paths.update({
+        "furnace": package / "execution" / "furnace.py",
         "entry": package.parent / "harness" / "__main__.py",
         "ollama": package / "core" / "agents" / "ollama_worker.py",
         "controller_python": Path(sys.executable),

@@ -34,7 +34,7 @@ python -m agy_orchestrator.execution.furnace operation.json collect
 
 The adapter accepts `smoke-c` with `{}` and `required_outputs` containing `build/smoke`. It accepts `cmake-build` with an explicit `target` from the catalog and one or more expected paths under `build/bin`. Each operation pins the source, recipe, parameters, wall time and expected artifacts. `collect` checks the receipt, source/spec/catalog digests, expected outputs and local file bytes. It asks `toad-remote` to keep the R420 copy. Review the local result in `STATE_DIR/results/JOB_ID` and arrange cleanup through the enrolled job-only client after review. Retained results consume the Furnace retention quota.
 
-`collected_review_required` means a checked remote execution receipt exists. Candidate code controls the `python-unittest` output and can alter its own tests. Independent acceptance still requires an operator-pinned oracle on the exact candidate tree and the R03/R04 release gates. The adapter deliberately has no model tool, broker route, profile submission, key provisioning or R420 configuration action.
+`collected_review_required` means a checked remote execution receipt exists. Candidate code controls the `python-unittest` output and can alter its own tests. Independent acceptance still requires an operator-pinned oracle on the exact candidate tree and the R03/R04 release gates. The adapter deliberately has no model tool, profile submission, key provisioning or R420 configuration action. Its command line sends nothing on a model's behalf; a graph node's job goes through the [operator's broker](MASTER_GRAPH.md).
 
 ## Observed evidence
 
@@ -128,7 +128,8 @@ cutoff, so a bound submit is refused. Adopting it would need, in order:
 5. The job-only enrollment and physical qualification described above, which have not run.
 
 The scoped fixture uses a simulated job principal and local pipes. Unbound operator submissions keep the existing
-client contract. No model-facing submit route exists. Collection remains `collected_review_required` until a
+client contract. No model-facing submit route exists. A graph node can ask for a job through the
+[operator's broker](MASTER_GRAPH.md), which uses this handoff. Collection remains `collected_review_required` until a
 separate verifier and NAS custody check attach their evidence.
 
 On 2026-12-31, on the laptop, `tests/test_resurrectio_furnace.py` and `tests/test_furnace_handoff.py` passed 48
