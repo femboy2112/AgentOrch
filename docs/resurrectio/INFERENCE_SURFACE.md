@@ -11,7 +11,7 @@ do not call inference.
 
 | Surface | Inference path and disposition |
 | --- | --- |
-| `harness resurrectio` | Strict manifest CLI and direct native Ollama. Includes the installed console entry point, which can load historical modules before dispatch. No historical provider is invoked by this command. |
+| `harness resurrectio` | Strict manifest CLI and direct native Ollama. The module and installed console entry points dispatch before importing the historical harness. |
 | `harness do`, `dispatch`, `dispatch_async` | Historical factory and routing. With `AGY_OLLAMA_ONLY=1` the dispatcher rejects other chains, benchmark substitution, web search and publication, restricts modes, and uses the bootstrap worker. Its legacy verifier is unsuitable for untrusted code. |
 | `harness serve`, broker and job queue | Legacy broker forwards queued calls to `dispatch_async`. Bootstrap CLI refuses broker commands. The strict CLI uses its own durable journal and admission. |
 | Historical dashboard | The dispatch POST delegates to legacy `dispatch`. Read endpoints expose legacy artifacts/events. The strict runtime exposes status and optional structured events via its own CLI. |

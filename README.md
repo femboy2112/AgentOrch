@@ -62,7 +62,13 @@ In practice, this means you can delegate mechanical or high-volume edits,
 preserve your own context for review and design decisions, and still keep a
 strict acceptance gate based on real commands rather than model confidence.
 
-## Quick start
+## RESURRECTIO
+
+The isolated campaign runtime uses native Ollama, exact-path task manifests, independent
+kernel-isolated verification and durable recovery. Use `python -m harness resurrectio`.
+[Runtime guide](docs/resurrectio/RUNTIME.md) · [R420 operator runbook](docs/resurrectio/R420_RUNBOOK.md)
+
+## Historical harness quick start
 ```bash
 # 1) clone
 git clone https://github.com/femboy2112/AgentOrch.git

@@ -1,13 +1,14 @@
 # OPERATION RESURRECTIO — Ollama-native autonomous engineering
 
-**Owner:** Leah. **Status:** bootstrap implemented, hermetic evidence only; not production-qualified.
+**Owner:** Leah. **Status:** isolated runtime cloud-tested. Live Flash and R420 qualification pending.
 **Historical baseline:** AgentOrch main `4a2704175504c2eeecbf84f3a4c6190ca11c8b5d` (2026-06-13).
 **Decision:** resurrect the orchestrator, not the historical cloud-CLI dependency graph.
 **Production target:** one inference provider, Ollama; initial worker DeepSeek V4.1 Flash
 (`deepseek-v4.1-flash:1214-cloud`, pinned tag subject to live capability/availability checks).
 **Deployment:** Linux workstation or Toadstool Enterprise (Dell R420); Furnace for approved
 heavy workloads, never privileged arbitrary commands. Local daemon/cloud model is not local inference.
-**Companion:** [bootstrap evidence and handoff](BOOTSTRAP.md).
+**Companions:** [bootstrap baseline](BOOTSTRAP.md), [campaign evidence](CAMPAIGN_EVIDENCE.md),
+[strict runtime](RUNTIME.md), and [R420 operator runbook](R420_RUNBOOK.md).
 
 ## 0. Executive intent and acceptance boundary
 
@@ -250,6 +251,9 @@ limits, actual hardware admission/temperature and installed Furnace enrollment a
 provable there via substitutes. Treat them as R11 explicit NOT_RUN if unavailable. A live smoke
 does not by itself qualify autonomous production.
 
+Current outcomes and unqualified acceptance contracts are recorded in the
+[campaign ledger](CAMPAIGN_EVIDENCE.md#work-package-outcomes).
+
 ## 4. Discriminating evaluation plan
 
 Reuse the *methodology* of ShitLlama
@@ -350,16 +354,16 @@ Stub adapter and fake receipts for cloud testing, then live R420 drill after own
 
 ### Runtime defaults / rollback
 
-Initial rollout uses `AGY_OLLAMA_ONLY=1`, direct CLI and no broker, no git-pr, no live dashboard
-write, no automatic Telegram. Default pinned model as above; bootstrap cap 2 vote candidates
-serially, max 3 feedback rounds, per-worker 12 turns/24 calls/512 KiB transcript, 64 KiB files.
-Later expose validated configuration in versioned manifest with effective limits and provenance.
-No systemd service enabled by bootstrap. Production service after gates: distinct user,
-persistent state, loopback daemon, no credential-bearing env, service restart controlled,
-resource boundaries and an emergency stop that cancels admits/drains workers. Roll back to
-last verified revision/disable service; preserve job journals, incomplete isolated work and
-receipts, never reset main or delete user data. If account cannot serve pinned model, pause
-and request explicit approved Ollama tag; never use legacy provider silently.
+Qualify the strict `harness resurrectio` route using the pinned model and a dedicated
+unprivileged account. Start with one inference request, one verifier and one job admitted
+across controller processes. The [runtime guide](RUNTIME.md) describes the versioned
+manifest, queue, continuation, exact scope and isolated recipe. The original
+`AGY_OLLAMA_ONLY=1` route remains documented as the [bootstrap baseline](BOOTSTRAP.md).
+
+The packaged service is an operator-started unit with persistent state, a loopback daemon,
+resource caps and explicit recovery. Use the [R420 runbook](R420_RUNBOOK.md) to qualify the
+installed image and service. Preserve the journal, isolated work and receipts across rollback.
+If the daemon cannot serve the pinned model, pause for an operator decision.
 
 ## 6. Cloud handoff deliverables / exit criteria
 
