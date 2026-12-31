@@ -25,7 +25,7 @@ CATALOG_SHA256 = "a863e1d007cdec28e7e5bc87f3afa6663cfd5de4bd99570a3821a7f1886e6f
 # CANDIDATE, NOT ADOPTED. Nothing runs from this: ToadRemote accepts TOADSTOOL_COMMIT alone and refuses a bound
 # submit. It names the source with the admission cutoff that the offline wire tests drive (same catalog).
 # docs/resurrectio/FURNACE_ADAPTER.md says what adoption needs.
-CANDIDATE_TOADSTOOL_COMMIT = "52637a80c2dbf034aa87d09489d5bc973e38fbe5"
+CANDIDATE_TOADSTOOL_COMMIT = "535d3b1c6ab0aee3d5288cac6d77683e65d6bf10"
 RECIPES = {
     "smoke-c": ({}, 600, "build/smoke"),
     "python-unittest": ({"testdir": ("tests", "test", ".")}, 1500, None),
@@ -419,7 +419,8 @@ def observed(record: dict, status: str, reason: str | None) -> dict:
     refusal = record.get("refusal")
     if refusal and reason in ("NO_RECORD", "REBOOT"):
         return {"status": refusal[0], "reason": refusal[1]}
-    return {"status": status, "reason": reason, **({} if status in NO_JOB_SHOWN else {"refusal": None})}
+    shown = status not in NO_JOB_SHOWN or reason == "UNIT_GONE"  # UNKNOWN (UNIT_GONE) is her record of a job
+    return {"status": status, "reason": reason, **({"refusal": None} if shown else {})}
 
 
 def verify_result(op: Operation, record: dict, folder: Path) -> tuple[str, str]:
@@ -560,9 +561,10 @@ def run(op: Operation, action: str, client=None, *, binding: SubmissionBinding |
                 require(principal == binding.principal, "furnace_principal_changed")
             return {"status": "ready", "job_id": op.job_id}
         if action == "submit":
+            # First: an operation with a send record may be running, whatever the clock says now.
+            require(record is None, "existing_intent_resume_with_status", "unknown_effect")
             if binding is not None:
                 require(time.time() < binding.expires_at, "handoff_expired_before_send")
-            require(record is None, "existing_intent_resume_with_status", "unknown_effect")
             with tempfile.TemporaryDirectory(prefix="seal-", dir=op.state_dir) as scratch:
                 repo, source = seal_source(op, Path(scratch))
                 if binding is not None:
@@ -619,6 +621,8 @@ def run(op: Operation, action: str, client=None, *, binding: SubmissionBinding |
         status, reason = remote_state(client, ("status", op.job_id), op.job_id)
         if status not in ("awaiting_collection", "task_failed", "infrastructure_failed", "cancelled", "interrupted"):
             return store(**observed(record, status, reason))
+        if record.get("refusal") and "refusal" in observed(record, status, reason):
+            record = store(refusal=None)  # she shows a job after all
         code, _ = client(("collect", op.job_id, "--out", str(results), "--keep"))
         if code in (65, 69, 75):
             return store(status=client_failure(code), reason="checked_collect_failed",

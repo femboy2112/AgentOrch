@@ -90,8 +90,9 @@ adapter reports `cancelled` with that reason.
 | unknown | `unknown_effect` | a lost reply, a lost or failed follow-up `status` (`server_refusal_unverified`), or any other answer |
 
 A refusal word alone is never enough. Once an attempt is known to have placed nothing, a later `status` or `collect`
-that also finds no job keeps that verdict. A later answer that shows a job replaces it. No outcome permits a second
-send under the same record: reconcile the original ID. A server without the cutoff refuses the field
+that also finds no job keeps that verdict. A later answer that shows a job replaces it, `UNKNOWN (UNIT_GONE)`
+included. No outcome permits a second send under the same record: a `submit` for an operation that has one answers
+`unknown_effect` / `existing_intent_resume_with_status`, also after the grant has expired. Reconcile the original ID. A server without the cutoff refuses the field
 (`BAD_SPEC`) and the job is not sent again without it.
 
 ### Cancelling after the grant has expired
@@ -100,7 +101,9 @@ A bound `cancel` needs the grant to be unexpired, or a separate cancel permit. T
 `furnace_handoff.permit_cancel(grant, principal=..., now=..., expires_at=...)` and passes the result to
 `furnace.run(op, "cancel", client, binding=binding, cancel_permit=permit)`.
 
-- It names one handoff, one operation ID and one Furnace principal, and only for an operation this grant has sent.
+- It names one handoff, one operation ID and one Furnace principal. It needs this grant's send record for that
+  operation, and is refused while the record says that nothing was placed. A record left by a process that died
+  before sending does not say so.
 - It has its own expiry, at most four hours ahead. `revoke_cancel_permit` withdraws it for good.
 - It works with `cancel` alone. It cannot submit, and it does not move the grant's expiry.
 - The live caller must still be that job-only principal with ownership enforced. There is no administrator route.
@@ -111,8 +114,8 @@ time, and the console can always stop a job. There is no command line for bound 
 
 ### The candidate source, not adopted
 
-`furnace.CANDIDATE_TOADSTOOL_COMMIT` is `52637a80c2dbf034aa87d09489d5bc973e38fbe5` (client blob
-`4e6cd70213417158d3f75d2400794c4f08fc0962`, catalog unchanged). Only the offline wire tests use it, through
+`furnace.CANDIDATE_TOADSTOOL_COMMIT` is `535d3b1c6ab0aee3d5288cac6d77683e65d6bf10` (client blob
+`187d043d290881a9c19f4473b832c32c795a74bb`, catalog unchanged). Only the offline wire tests use it, through
 `AGY_TOADSTOOL_CUTOFF_FIXTURE`. `ToadRemote` still accepts `TOADSTOOL_COMMIT` alone and does not declare the
 cutoff, so a bound submit is refused. Adopting it would need, in order:
 
@@ -128,5 +131,5 @@ The scoped fixture uses a simulated job principal and local pipes. Unbound opera
 client contract. No model-facing submit route exists. Collection remains `collected_review_required` until a
 separate verifier and NAS custody check attach their evidence.
 
-On 2026-12-31, on the laptop, `tests/test_resurrectio_furnace.py` and `tests/test_furnace_handoff.py` passed 42
+On 2026-12-31, on the laptop, `tests/test_resurrectio_furnace.py` and `tests/test_furnace_handoff.py` passed 48
 tests with no skips, against clean checkouts of the pinned and the candidate source. This is fixture evidence.

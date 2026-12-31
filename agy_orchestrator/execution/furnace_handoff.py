@@ -198,6 +198,7 @@ def submission_binding(raw: bytes, grant: Grant, *, principal: str, now: int) ->
 
 def permit_cancel(grant: Grant, *, principal: str, now: int, expires_at: int) -> CancelPermit:
     """Record the operator's permission to cancel the one job this grant sent, also after the grant expired.
+    It needs a send record that does not say nothing was placed.
 
     It names that job and its Furnace principal, has its own expiry and gives no right to submit. The server
     does not know of it: there the job key's ownership of the job is what counts."""
@@ -213,6 +214,7 @@ def permit_cancel(grant: Grant, *, principal: str, now: int, expires_at: int) ->
         except FileNotFoundError as exc:
             raise FurnaceError("blocked", "no_sent_operation_to_cancel") from exc
         require(intent.get("handoff_sha256") == binding.handoff_sha256, "operation_already_in_use")
+        require(not intent.get("refusal"), "no_sent_operation_to_cancel")
         path = cancel_permit_path(op)
         try:
             require(decode(file_bytes(path, MAX_JSON)).get("status") == "permitted", "cancel_permit_revoked")
