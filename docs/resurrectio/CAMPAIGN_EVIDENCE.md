@@ -124,3 +124,37 @@ kernel sandbox. The deployment preflight rejected the Cloud overlay for durable 
 as expected. Real Ollama discovery, authentication, cloud tag availability, model generation,
 account quotas, remote cancellation and model throughput were **NOT_RUN**. No weights were
 downloaded. See [Furnace evidence](FURNACE_ADAPTER.md) and [evaluation evidence](EVALUATION.md).
+
+## Mint controller qualification · 2026-12-30
+
+One separately approved synthetic normalization task ran through the existing Ollama daemon with
+`deepseek-v4.1-flash:1214-cloud` at AgentOrch `0c59b2b959515dc765f9c701d284af928fd70917`.
+The exact package manifest SHA-256 was
+`d20f001d28fa82cf4bb9c227e6c5ed880146cd53f5eb0757020f50f399df7abb`. It is a cloud-backed
+tag. The three native turns kept the scope to the synthetic fixture. The journal reports 2,710
+prompt tokens, 342 completion tokens and 3.601 s for the attempt.
+
+The installed entry point on Mint returned `review_required`. Applying its artifact to an independent
+checkout produced the same sealed tree, SHA-256
+`cf811e9b1bd4196994408a4af47e7a12075fb0baefe61fd51edbb3efea78d5ec`. The independent
+Bubblewrap oracle passed 0/3 on the red baseline and 3/3 on the patched tree. The receipt SHA-256 is
+`f32da56587f150eff3da3a35efc6212ee17cd7cd54d246e13061a6e8dd366f2a`. A quiescent native SQLite
+backup restored all 26 events and the original terminal status.
+
+The subsequent verifier identity closure `fff8b390338b8cbfdb2cb08f0abd155a15a9111a`
+checks trusted Mint executable and mounted library identity before reusing a verification or promoting
+the artifact. It passed 80 strict focused checks in 80.786 s, eight scripted native trial controls,
+and an installed-wheel doctor against the local filesystem and kernel. The strict log SHA-256 is
+`211bd9e5852f2a434847d6c8f16b60202d85da4efcce0e94482c5f9982ae256e`. The live receipt belongs
+to the earlier source. This source has no live Flash result.
+
+The comparable short-path Mint legacy baseline `8512bc470a6c3f5c67c66939631f76a2068fc14a`
+had 2,578 passes, three skips, eight xfails and two failures. The failures were Telegram tracking and
+legacy worker preexec. The older long-path attempt also exceeded the Unix socket pathname limit.
+The controller retained both records and the interrupted broad candidate comparison. The HEPHAESTUS
+controller checkpoint holds the new full comparison status and the exact invocation.
+
+The synthetic patch also went through the local Furnace pipe fixture on the separate integration branch.
+The original red and green IDs each recovered once after a deliberately lost submit response. Red finished
+`task_failed`, and green finished `collected_review_required`. Physical job enrollment, installed remote
+execution, production service activation and live NAS custody remain separate gates.
