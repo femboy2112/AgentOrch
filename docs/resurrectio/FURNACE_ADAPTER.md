@@ -128,5 +128,5 @@ The scoped fixture uses a simulated job principal and local pipes. Unbound opera
 client contract. No model-facing submit route exists. Collection remains `collected_review_required` until a
 separate verifier and NAS custody check attach their evidence.
 
-On 2026-12-31, on the laptop, `tests/test_resurrectio_furnace.py` and `tests/test_furnace_handoff.py` passed 41
+On 2026-12-31, on the laptop, `tests/test_resurrectio_furnace.py` and `tests/test_furnace_handoff.py` passed 42
 tests with no skips, against clean checkouts of the pinned and the candidate source. This is fixture evidence.

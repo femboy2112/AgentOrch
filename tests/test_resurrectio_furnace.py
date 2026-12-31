@@ -278,6 +278,14 @@ class FurnaceTests(unittest.TestCase):
                 sent = furnace.run(grant.operation, "submit", client, binding=self.bind(grant))
                 self.assertEqual((sent["status"], sent["reason"]), ("unknown_effect", "server_refusal_unverified"))
 
+    def test_a_job_saved_after_its_cutoff_is_an_ended_job_and_not_a_refusal(self):
+        grant, fake = self.bound_fixture()
+        fake.submit_reply = (1, (f"JOB  {grant.operation.job_id}\n"
+                                 f"CANCELED (ADMISSION_CUTOFF)  {grant.operation.job_id}\n").encode())
+        sent = furnace.run(grant.operation, "submit", fake, binding=self.bind(grant))
+        self.assertEqual((sent["status"], sent["reason"]), ("cancelled", "ADMISSION_CUTOFF"))
+        self.assertEqual(fake.calls[-1][0], "submit")
+
     def test_a_job_seen_later_drops_the_kept_refusal(self):
         grant, fake, binding, sent = self.refused_send(1, "BAD_SPEC", 1)
         fake.state, fake.reason = "RUNNING", None
