@@ -423,7 +423,8 @@ class FurnaceTests(unittest.TestCase):
                 calls = []
 
                 def client(args):
-                    code, stdout, stderr, sent = self.by(self.ALICE, *key_options, *args, lose="submit")
+                    lose = "none" if expiry else "submit"
+                    code, stdout, stderr, sent = self.by(self.ALICE, *key_options, *args, lose=lose)
                     calls.extend(sent)
                     return code, (stdout + stderr).encode()
 
