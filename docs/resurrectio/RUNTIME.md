@@ -101,3 +101,8 @@ Once a turn intent is durable, an incomplete session does not automatically star
 Resume reconciles the recorded writes and may continue to final promotion if the changed candidate
 independently passes. A pending inference quarantine, an unchanged candidate or a candidate that
 remains red stops for operator reconciliation. A fresh attempt requires a new approved run identity.
+
+Verification also pins the trusted system library bind trees. The fingerprint covers file identity, type,
+size, modification and change times, and link targets. Resume and final promotion recheck it against the
+original one. The executable bytes are hashed separately. Keep the verifier host and its mount sources
+under the operator's control.

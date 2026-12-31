@@ -392,13 +392,26 @@ class Run:
         remaining = MAX_RUN_SECONDS if expires is None else expires - time.time()
         return task, time.monotonic() + max(0, min(MAX_RUN_SECONDS, remaining))
 
+    def _check_verifier_environment(self, sandbox, deadline):
+        identity = sandbox.environment_identity(deadline, self.stop)
+        before = self.journal.get("verifier_mount_sha256")
+        if before is None:
+            if self.journal.get("baseline") is not None:
+                raise Uncertain("verification checkpoint has no system mount identity")
+            self.journal.record("verifier_environment", {"verifier_mount_sha256": identity},
+                                verifier_mount_sha256=identity)
+        elif before != identity:
+            raise Refused("verifier system mounts changed since the first check")
+
     def _verify(self, name, task, sandbox, deadline, *, checkpoint):
         tree = self.root / name
         before = tree_digest(inspect_tree(tree, task.paths))
         runtime_sha256 = self.journal.get("pins")["runtime_sha256"]
+        mount_sha256 = self.journal.get("verifier_mount_sha256")
         previous = self.journal.get(checkpoint)
         if previous is not None:
             if (previous.get("runtime_sha256") != runtime_sha256
+                    or previous.get("verifier_mount_sha256") != mount_sha256
                     or previous.get("oracle_sha256") != task.oracle.sha256
                     or previous["tree_sha256"] != before):
                 raise Uncertain("verification checkpoint no longer matches the snapshot")
@@ -410,6 +423,7 @@ class Run:
         if tree_digest(inspect_tree(tree, task.paths)) != before:
             raise Uncertain("verified snapshot changed during the verifier")
         receipt.update(tree_sha256=before, phase=name, runtime_sha256=runtime_sha256,
+                       verifier_mount_sha256=mount_sha256,
                        elapsed_ms=int((time.monotonic() - started) * 1000))
         self.journal.record("verification", receipt, **{checkpoint: receipt})
         return receipt
@@ -493,13 +507,13 @@ class Run:
         if baseline is not None and baseline["tree_sha256"] != tree_digest(base):
             raise Uncertain("pinned source tree changed")
         sandbox = Sandbox(self.root, deadline=deadline, cancel=self.stop)
+        self._check_verifier_environment(sandbox, deadline)
         sandbox.probe(deadline=deadline, cancel=self.stop)
-        if baseline is None:
-            if not (self.root / "baseline").exists():
-                snapshot(self.root, "baseline", base, task.paths)
-            if inspect_tree(self.root / "baseline", task.paths) != base:
-                raise Uncertain("baseline snapshot differs from the pinned Git objects")
-            baseline = self._verify("baseline", task, sandbox, deadline, checkpoint="baseline")
+        if baseline is None and not (self.root / "baseline").exists():
+            snapshot(self.root, "baseline", base, task.paths)
+        if inspect_tree(self.root / "baseline", task.paths) != base:
+            raise Uncertain("baseline snapshot differs from the pinned Git objects")
+        baseline = self._verify("baseline", task, sandbox, deadline, checkpoint="baseline")
         if baseline["green"]:
             self.journal.status("failed", error="oracle_green_on_baseline")
             return
@@ -582,11 +596,13 @@ class Run:
             raise Cancelled("cancelled before artifact promotion")
         if tree_digest(inspect_tree(self.root / "artifact", task.paths)) != final["tree_sha256"]:
             raise Uncertain("final tree changed after verification")
+        self._check_verifier_environment(sandbox, deadline)
         patch = _patch(base, actual)
         atomic_write(self.root / "artifact.diff", patch)
         receipt = {"schema": 1, "id": task.id, "status": "review_required", "commit": task.commit,
                    "model": self.journal.get("capability"), "manifest_sha256": task.manifest_digest,
                    "runtime_sha256": self.journal.get("pins")["runtime_sha256"],
+                   "verifier_mount_sha256": self.journal.get("verifier_mount_sha256"),
                    "baseline": self.journal.get("baseline"), "candidate": selected,
                    "final": final, "joined_nodes": node_checks, "diff_sha256": digest(patch),
                    "critique_sha256": critique_sha256,

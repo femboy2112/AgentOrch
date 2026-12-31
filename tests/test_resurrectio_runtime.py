@@ -20,7 +20,7 @@ from unittest.mock import patch
 from agy_orchestrator.core.agents.ollama_worker import DEFAULT_MODEL, ToolCall
 from agy_orchestrator.resurrectio import cli
 from agy_orchestrator.resurrectio.runtime import Router, Run, _patch, snapshot
-from agy_orchestrator.resurrectio.sandbox import Sandbox, VerifierUnavailable
+from agy_orchestrator.resurrectio.sandbox import Sandbox, VerifierUnavailable, mount_identity
 from agy_orchestrator.resurrectio.spec import Refused, Task, digest, source_files
 from agy_orchestrator.resurrectio.state import Admission, Cancelled, Journal, Uncertain, private_dir
 from scripts.resurrectio_fixture import NORMALIZE, NORMALIZE_SOLUTION, git, prepare
@@ -281,6 +281,30 @@ class RuntimeTests(unittest.TestCase):
             self.assertIn("runtime changed", result["error"])
             with Journal(self.state, task.id) as journal:
                 self.assertEqual(journal.get("pins")["runtime_sha256"], "a" * 64)
+            self.assertEqual(daemon.routes, [])
+
+    def test_resume_detects_mounted_dependency_changed_at_same_size_and_mtime(self):
+        libraries = self.root / "libraries"
+        libraries.mkdir()
+        dependency = libraries / "dependency.py"
+        dependency.write_bytes(b"old\n")
+        stamp = dependency.stat()
+        before = mount_identity([libraries], time.monotonic() + 2, lambda: False)
+        with Daemon([]) as daemon:
+            manifest, task = self._task(daemon)
+            self.assertEqual(self._command("queue", str(manifest))[0], 0)
+            with Journal(self.state, task.id) as journal:
+                journal.record("verifier_environment", verifier_mount_sha256=before)
+            dependency.write_bytes(b"new\n")
+            os.utime(dependency, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            self.assertEqual(dependency.stat().st_mtime_ns, stamp.st_mtime_ns)
+            self.assertNotEqual(mount_identity([libraries], time.monotonic() + 2, lambda: False), before)
+            with patch.object(Sandbox, "environment_identity", side_effect=lambda deadline, cancel:
+                              mount_identity([libraries], deadline, cancel)):
+                rc, result = self._command("resume", task.id)
+            self.assertEqual(rc, 1)
+            self.assertEqual(result["status"], "blocked")
+            self.assertIn("system mounts changed", result["detail"]["error"])
             self.assertEqual(daemon.routes, [])
 
     def _resume_interrupted_effect(self, contents, expected):

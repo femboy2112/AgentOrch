@@ -2,17 +2,19 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import os
 import platform
 import signal
+import stat
 import struct
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 
-from .spec import MAX_CASE_BYTES, Refused, digest, preparation_output, remaining
+from .spec import MAX_CASE_BYTES, Refused, canonical, digest, preparation_output, remaining
 
 BWRAP = "/usr/bin/bwrap"
 PRLIMIT = "/usr/bin/prlimit"
@@ -63,6 +65,32 @@ def _seccomp() -> bytes:
     return b"".join(struct.pack("=HBBI", *insn) for insn in insns)
 
 
+def mount_identity(paths, deadline, cancel) -> str:
+    """Fingerprint trusted system mounts, including in-place package changes."""
+    checksum = hashlib.sha256()
+    message = "verifier deadline exceeded during mount inspection"
+    try:
+        for original in paths:
+            root = Path(original).resolve(strict=True)
+            checksum.update(canonical([str(original), str(root)]) + b"\n")
+            pending = [root]
+            while pending:
+                _time_left(deadline, cancel, message)
+                path = pending.pop()
+                info = path.lstat()
+                link = os.readlink(path) if stat.S_ISLNK(info.st_mode) else None
+                checksum.update(canonical([
+                    path.relative_to(root).as_posix(), info.st_mode, info.st_dev, info.st_ino,
+                    info.st_size, info.st_mtime_ns, info.st_ctime_ns, link,
+                ]) + b"\n")
+                if stat.S_ISDIR(info.st_mode):
+                    pending.extend(sorted(path.iterdir(), reverse=True))
+    except OSError as exc:
+        raise VerifierUnavailable("could not inspect the verifier mounts") from exc
+    _time_left(deadline, cancel, message)
+    return checksum.hexdigest()
+
+
 class Sandbox:
     """No host fallback and no candidate process sharing the trusted oracle."""
 
@@ -84,7 +112,8 @@ class Sandbox:
             raise VerifierUnavailable("unable to inspect verifier Python") from exc
         self.stdlib = f"/usr/lib/python{version}"
         self.scratch = scratch
-        if not all(Path(path).is_dir() for path in (self.stdlib, "/usr/lib/x86_64-linux-gnu", "/lib64")):
+        self.library_mounts = (self.stdlib, "/usr/lib/x86_64-linux-gnu", "/lib64")
+        if not all(Path(path).is_dir() for path in self.library_mounts):
             raise VerifierUnavailable("unsupported Python system library layout")
         _time_left(deadline, cancel, "verifier preparation deadline exceeded")
 
@@ -97,9 +126,8 @@ class Sandbox:
             "--clearenv", "--setenv", "LC_ALL", "C.UTF-8",
             "--setenv", "HOME", "/nonexistent", "--setenv", "PATH", "",
             "--ro-bind", PYTHON, PYTHON,
-            "--ro-bind", self.stdlib, self.stdlib,
-            "--ro-bind", "/usr/lib/x86_64-linux-gnu", "/usr/lib/x86_64-linux-gnu",
-            "--ro-bind", "/lib64", "/lib64", "--symlink", "usr/lib", "/lib",
+            *(argument for mount in self.library_mounts for argument in ("--ro-bind", mount, mount)),
+            "--symlink", "usr/lib", "/lib",
             "--dev", "/dev", "--dir", "/tmp", "--ro-bind", str(tree), "/candidate",
             "--chdir", "/candidate", "--remount-ro", "/",
             "--seccomp", str(policy), "--json-status-fd", str(status),
@@ -186,6 +214,9 @@ print('sandbox-ready')
         _time_left(deadline, cancel, "verifier deadline exceeded during probe")
         if status or raw != b"sandbox-ready\n":
             raise VerifierUnavailable("sandbox negative controls failed")
+
+    def environment_identity(self, deadline, cancel):
+        return mount_identity(self.library_mounts, deadline, cancel)
 
     def verify(self, tree, oracle, deadline, cancel):
         cases = []
