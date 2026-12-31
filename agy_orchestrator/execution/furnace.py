@@ -22,6 +22,10 @@ from pathlib import Path
 
 TOADSTOOL_COMMIT = "ef6c3395c725ed146de6e5d46144a1dfeabd8288"
 CATALOG_SHA256 = "a863e1d007cdec28e7e5bc87f3afa6663cfd5de4bd99570a3821a7f1886e6f42"
+# CANDIDATE, NOT ADOPTED. Nothing runs from this: ToadRemote accepts TOADSTOOL_COMMIT alone and refuses a bound
+# submit. It names the source with the admission cutoff that the offline wire tests drive (same catalog).
+# docs/resurrectio/FURNACE_ADAPTER.md says what adoption needs.
+CANDIDATE_TOADSTOOL_COMMIT = "200f4cabb542722424460308875054fba50f04e2"
 RECIPES = {
     "smoke-c": ({}, 600, "build/smoke"),
     "python-unittest": ({"testdir": ("tests", "test", ".")}, 1500, None),
@@ -37,6 +41,11 @@ MAX_JSON = 1024**2
 LIVE_STATES = {"STAGED": "admitted", "ADMITTED": "admitted", "QUEUED": "queued", "RUNNING": "running"}
 REMOTE_STATES = {*LIVE_STATES, "SUCCEEDED", "FAILED", "CANCELED", "INTERRUPTED", "UNKNOWN"}
 STATUS_LINE = re.compile(r"([A-Z]+)(?: \(([A-Z0-9_]+)\))?  ([0-9a-f]{32})")
+# Words the server answers a submit with before it has saved a job. The word alone proves nothing: after_refusal().
+SERVER_REFUSALS = ("ADMISSION_CUTOFF", "BAD_HEADER", "BAD_SPEC", "BUSY", "LOW_RAM", "NEEDS_FETCH",
+                   "NO_PRINCIPAL", "NOT_IN_SCOPE", "RETENTION", "SAFE_MODE")
+# What a status says when it could not show a job. Anything else means the server holds one.
+NO_JOB_SHOWN = ("unknown_effect", "blocked", "busy", "unavailable", "collection_mismatch")
 
 
 class FurnaceError(ValueError):
@@ -155,6 +164,30 @@ class SubmissionBinding:
                 and hex_value(self.archive_sha256, 64)
                 and hex_value(self.principal, 16) and type(self.expires_at) is int
                 and self.expires_at > 0, "invalid_submission_binding")
+
+
+@dataclass(frozen=True)
+class CancelPermit:
+    """An operator's separate permission to cancel one sent operation. It carries no right to submit."""
+
+    handoff_sha256: str
+    job_id: str
+    principal: str
+    expires_at: int
+
+    def __post_init__(self) -> None:
+        require(hex_value(self.handoff_sha256, 64) and hex_value(self.job_id, 32)
+                and hex_value(self.principal, 16) and type(self.expires_at) is int
+                and self.expires_at > 0, "invalid_cancel_permit")
+
+    def record(self) -> dict:
+        return {"schema": 1, "kind": "furnace-cancel", "status": "permitted", "operation_id": self.job_id,
+                "handoff_sha256": self.handoff_sha256, "furnace_principal": self.principal,
+                "expires_at": self.expires_at}
+
+
+def cancel_permit_path(op: Operation) -> Path:
+    return op.state_dir / "cancel-permits" / f"{op.job_id}.json"
 
 
 def private_directory(path: Path) -> None:
@@ -343,19 +376,21 @@ def remote_state(client, args: tuple[str, ...], job_id: str) -> tuple[str, str |
     code, data = client(args)
     if code == 69 and args[0] in ("submit", "cancel"):
         return "unknown_effect", "remote_reply_unavailable"
-    if code in (65, 69, 75):
-        return client_failure(code), "client_refused"
     lines = data.decode("utf-8", "replace").splitlines()
     matches = [match for line in lines
                if (match := STATUS_LINE.fullmatch(line)) and match[3] == job_id and match[1] in REMOTE_STATES]
+    # The client prints JOB once it has something to send, and one word when the server turns it away.
+    if args[0] == "submit" and code in (1, 75) and not matches and lines.count(f"JOB  {job_id}") == 1:
+        words = [word for word in SERVER_REFUSALS if any(line.startswith(f"{word}  ") for line in lines)]
+        if len(words) == 1:
+            return "refused", words[0]
+    if code in (65, 69, 75):
+        return client_failure(code), "client_refused"
     if args[0] == "submit" and "--admit-before" in args and code == 1 and not matches:
         cutoff = (f"SEND_CUTOFF  {job_id}: this attempt stopped before writing any job bytes. "
                   f"Check status {job_id} for an earlier attempt.")
         if lines.count(cutoff) == 1:
             return "blocked", "handoff_transport_cutoff"
-        server_cutoff = "ADMISSION_CUTOFF  The submission expired before the server saved a job."
-        if lines.count(server_cutoff) == 1 and lines.count(f"JOB  {job_id}") == 1:
-            return "blocked", "handoff_server_admission_cutoff"
     if len(matches) != 1:
         return "unknown_effect", "no_authoritative_remote_status"
     state, reason, _ = matches[0].groups()
@@ -363,6 +398,28 @@ def remote_state(client, args: tuple[str, ...], job_id: str) -> tuple[str, str |
         return ("task_failed" if reason == "EXIT" else "infrastructure_failed"), reason
     return {**LIVE_STATES, "SUCCEEDED": "awaiting_collection", "CANCELED": "cancelled",
             "INTERRUPTED": "interrupted", "UNKNOWN": "unknown_effect"}[state], reason
+
+
+def after_refusal(client, job_id: str, word: str) -> dict:
+    """A refusal shows that nothing was saved only when the server then has no job under the ID."""
+    try:
+        _, seen = remote_state(client, ("status", job_id), job_id)
+    except (OSError, FurnaceError, subprocess.SubprocessError, KeyboardInterrupt):
+        seen = None
+    if seen != "NO_RECORD":
+        return {"status": "unknown_effect", "reason": "server_refusal_unverified"}
+    verdict = ["busy" if word in ("BUSY", "LOW_RAM") else "blocked",
+               "handoff_server_admission_cutoff" if word == "ADMISSION_CUTOFF" else "server_refused_nothing_placed"]
+    return {"status": verdict[0], "reason": verdict[1], "refusal": verdict}
+
+
+def observed(record: dict, status: str, reason: str | None) -> dict:
+    """What to keep of a later reply. An attempt known to have placed nothing keeps its verdict while the
+    server has no job under the ID."""
+    refusal = record.get("refusal")
+    if refusal and reason in ("NO_RECORD", "REBOOT"):
+        return {"status": refusal[0], "reason": refusal[1]}
+    return {"status": status, "reason": reason, **({} if status in NO_JOB_SHOWN else {"refusal": None})}
 
 
 def verify_result(op: Operation, record: dict, folder: Path) -> tuple[str, str]:
@@ -456,8 +513,21 @@ def check_prepared_binding(op: Operation, binding: SubmissionBinding | None) -> 
             }), "prepared_handoff_pin_changed")
 
 
-def run(op: Operation, action: str, client=None, *, binding: SubmissionBinding | None = None) -> dict:
+def check_cancel_permit(op: Operation, binding: SubmissionBinding, permit: CancelPermit) -> None:
+    require((permit.job_id, permit.handoff_sha256, permit.principal)
+            == (op.job_id, binding.handoff_sha256, binding.principal), "cancel_permit_for_another_operation")
+    require(time.time() < permit.expires_at, "cancel_permit_expired")
+    try:
+        saved = file_bytes(cancel_permit_path(op), MAX_JSON)
+    except FileNotFoundError as exc:
+        raise FurnaceError("blocked", "missing_cancel_permit") from exc
+    require(saved == encode(permit.record()), "cancel_permit_revoked_or_changed")
+
+
+def run(op: Operation, action: str, client=None, *, binding: SubmissionBinding | None = None,
+        cancel_permit: CancelPermit | None = None) -> dict:
     require(action in ("preflight", "submit", "status", "collect", "cancel"), "unsupported_action")
+    require(cancel_permit is None or (action == "cancel" and binding is not None), "cancel_permit_only_cancels")
     private_directory(op.state_dir)
     lock = os.open(op.state_dir / ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     with os.fdopen(lock, "rb") as handle:
@@ -520,12 +590,16 @@ def run(op: Operation, action: str, client=None, *, binding: SubmissionBinding |
                 args = ("submit", op.recipe, "--repo", str(repo), "--job-id", op.job_id,
                         "--wall", str(op.wall_seconds), *parameters, *cutoff_args)
                 if binding is not None and time.time() >= binding.expires_at:
-                    return store(status="blocked", reason="handoff_expired_before_send")
+                    return store(status="blocked", reason="handoff_expired_before_send",
+                                 refusal=["blocked", "handoff_expired_before_send"])
                 try:
                     status, reason = remote_state(client, args, op.job_id)
                 except (OSError, FurnaceError, subprocess.SubprocessError, KeyboardInterrupt):
                     return store(status="unknown_effect", reason="client_disconnected_after_durable_intent")
-                return store(status=status, reason=reason)
+                if status == "refused":
+                    return store(**after_refusal(client, op.job_id, reason))
+                unsent = {"refusal": [status, reason]} if reason == "handoff_transport_cutoff" else {}
+                return store(status=status, reason=reason, **unsent)
         require(record is not None, "no_persisted_send_intent")
         results = op.state_dir / "results"
         private_directory(results)
@@ -536,13 +610,15 @@ def run(op: Operation, action: str, client=None, *, binding: SubmissionBinding |
         if binding is not None:
             require(scoped_principal(client) == binding.principal, "furnace_principal_changed")
         if action in ("status", "cancel"):
-            if action == "cancel" and binding is not None:
+            if cancel_permit is not None:
+                check_cancel_permit(op, binding, cancel_permit)
+            elif action == "cancel" and binding is not None:
                 require(time.time() < binding.expires_at, "handoff_expired_before_cancel")
             status, reason = remote_state(client, (action, op.job_id), op.job_id)
-            return store(status=status, reason=reason)
+            return store(**observed(record, status, reason))
         status, reason = remote_state(client, ("status", op.job_id), op.job_id)
         if status not in ("awaiting_collection", "task_failed", "infrastructure_failed", "cancelled", "interrupted"):
-            return store(status=status, reason=reason)
+            return store(**observed(record, status, reason))
         code, _ = client(("collect", op.job_id, "--out", str(results), "--keep"))
         if code in (65, 69, 75):
             return store(status=client_failure(code), reason="checked_collect_failed",
