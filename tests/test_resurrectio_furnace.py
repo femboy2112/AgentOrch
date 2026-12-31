@@ -24,7 +24,7 @@ from agy_orchestrator.execution.furnace_handoff import (
 
 JOB_ID = "672359cc1ce79889dac1dd696e4ef5ac"
 PRINCIPAL = "bd751c37ecaaaf1e"
-CUTOFF_FIXTURE_COMMIT = "30670409785f33381b626a4a4b8af2c4f59ff38a"
+CUTOFF_FIXTURE_COMMIT = "c8a53f035002f313c7c054126af1abedf8678dfc"
 
 
 class FakeRemote:
@@ -37,7 +37,7 @@ class FakeRemote:
         self.state = "RUNNING"
         self.reason = None
         self.disconnected = False
-        self.supports_send_cutoff = True
+        self.supports_admission_cutoff = True
         self.cutoff_refusal = None
         self.collect_code = 0
         self.log = b"\nRan 1 test in 0.001s\n\nOK\n"
@@ -149,8 +149,8 @@ class FurnaceTests(unittest.TestCase):
 
     def test_bound_grant_refuses_legacy_transport_without_contact(self):
         grant, fake = self.bound_fixture()
-        fake.supports_send_cutoff = False
-        with self.assertRaisesRegex(furnace.FurnaceError, "reviewed_transport_cutoff_required"):
+        fake.supports_admission_cutoff = False
+        with self.assertRaisesRegex(furnace.FurnaceError, "reviewed_admission_cutoff_required"):
             furnace.run(grant.operation, "submit", fake, binding=self.bind(grant))
         self.assertEqual(fake.calls, [])
         self.assertFalse(fake.record_path.exists())
@@ -179,7 +179,7 @@ class FurnaceTests(unittest.TestCase):
         sent = furnace.run(op, "submit", fake, binding=self.bind(grant))
         self.assertEqual(sent["status"], "unknown_effect")
         submission = next(args for args in fake.calls if args[0] == "submit")
-        self.assertEqual(submission[-2], "--send-before")
+        self.assertEqual(submission[-2], "--admit-before")
         self.assertEqual(datetime.fromisoformat(submission[-1]).timestamp(), grant.expires_at)
         fake.state = "SUCCEEDED"
         with self.assertRaisesRegex(furnace.FurnaceError, "operation_requires_prepared_binding"):
@@ -235,6 +235,7 @@ class FurnaceTests(unittest.TestCase):
         sent = furnace.run(op, "submit", fake)
         self.assertEqual(sent["status"], "running")
         self.assertNotIn("--send-before", fake.calls[-1])
+        self.assertNotIn("--admit-before", fake.calls[-1])
         self.assertEqual(fake.sealed_tracked_content, "reviewed commit\n")
         self.assertEqual(sent["source"]["commit"], self.commit)
         self.assertEqual(fake.record_path.stat().st_mode & 0o777, 0o600)
@@ -387,9 +388,14 @@ class FurnaceTests(unittest.TestCase):
     @unittest.skipUnless(os.getenv("AGY_TOADSTOOL_CUTOFF_FIXTURE"), "requires exact proposed cutoff fixture")
     def test_candidate_client_cutoff_prevents_submit_after_adapter_clock_check(self):
         checkout = Path(os.environ["AGY_TOADSTOOL_CUTOFF_FIXTURE"]).resolve()
-        self.check_wire(checkout, bound=True, expired=True)
+        self.check_wire(checkout, bound=True, expiry="client")
 
-    def check_wire(self, checkout, *, bound=False, expired=False):
+    @unittest.skipUnless(os.getenv("AGY_TOADSTOOL_CUTOFF_FIXTURE"), "requires exact proposed cutoff fixture")
+    def test_candidate_server_cutoff_refuses_transferred_archive(self):
+        checkout = Path(os.environ["AGY_TOADSTOOL_CUTOFF_FIXTURE"]).resolve()
+        self.check_wire(checkout, bound=True, expiry="server")
+
+    def check_wire(self, checkout, *, bound=False, expiry=None):
         fixture = self.repo / "tests"
         fixture.mkdir()
         (fixture / "test_smoke.py").write_text(
@@ -421,25 +427,31 @@ class FurnaceTests(unittest.TestCase):
                     calls.extend(sent)
                     return code, (stdout + stderr).encode()
 
-                client.supports_send_cutoff = bound
+                client.supports_admission_cutoff = bound
                 binding = None
                 clock = contextlib.nullcontext()
                 if bound:
                     with tempfile.TemporaryDirectory() as scratch:
                         _, source = furnace.seal_source(op, Path(scratch))
                     op.state_dir.mkdir(mode=0o700, exist_ok=True)
-                    expires = int(time.time()) + (-10 if expired else 90)
+                    expires = int(time.time()) + (-10 if expiry else 90)
                     grant = Grant(op, "campaign", "wire", "verify", 1, "controller", self.ALICE, "wire-fixture",
                                   source["archive_sha256"], "d" * 64, expires)
                     binding = submission_binding(furnace.encode(grant.proposal_fields()), grant,
                                                  principal="controller", now=expires - 1)
-                    if expired:
+                    if expiry == "client":
                         clock = mock.patch.object(furnace, "time", SimpleNamespace(time=lambda: expires - 1))
+                    elif expiry == "server":
+                        clock = mock.patch.object(time, "time", return_value=expires - 20)
                 with clock:
                     sent = furnace.run(op, "submit", client, binding=binding)
-                if expired:
-                    self.assertEqual((sent["status"], sent["reason"]), ("blocked", "handoff_transport_cutoff"))
-                    self.assertNotIn("submit", calls)
+                if expiry is not None:
+                    expected = {
+                        "client": ("handoff_transport_cutoff", 0),
+                        "server": ("handoff_server_admission_cutoff", 1),
+                    }[expiry]
+                    self.assertEqual((sent["reason"], calls.count("submit")), expected)
+                    self.assertEqual(sent["status"], "blocked")
                     self.assertEqual(self.launches(), [])
                     return
                 self.assertEqual(sent["status"], "unknown_effect")

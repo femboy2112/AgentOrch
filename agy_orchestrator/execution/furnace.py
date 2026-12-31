@@ -279,7 +279,7 @@ def seal_source(op: Operation, work: Path) -> tuple[Path, dict]:
 class ToadRemote:
     """Invoke only the pinned client, through its documented job-only route."""
 
-    supports_send_cutoff = False
+    supports_admission_cutoff = False
 
     def __init__(self, op: Operation):
         require(git(op.client_checkout, "rev-parse", "--show-toplevel").decode().strip() == str(op.client_checkout)
@@ -348,11 +348,14 @@ def remote_state(client, args: tuple[str, ...], job_id: str) -> tuple[str, str |
     lines = data.decode("utf-8", "replace").splitlines()
     matches = [match for line in lines
                if (match := STATUS_LINE.fullmatch(line)) and match[3] == job_id and match[1] in REMOTE_STATES]
-    if args[0] == "submit" and "--send-before" in args and code == 1 and not matches:
+    if args[0] == "submit" and "--admit-before" in args and code == 1 and not matches:
         cutoff = (f"SEND_CUTOFF  {job_id}: this attempt stopped before writing any job bytes. "
                   f"Check status {job_id} for an earlier attempt.")
         if lines.count(cutoff) == 1:
             return "blocked", "handoff_transport_cutoff"
+        server_cutoff = "ADMISSION_CUTOFF  The submission expired before the server saved a job."
+        if lines.count(server_cutoff) == 1 and lines.count(f"JOB  {job_id}") == 1:
+            return "blocked", "handoff_server_admission_cutoff"
     if len(matches) != 1:
         return "unknown_effect", "no_authoritative_remote_status"
     state, reason, _ = matches[0].groups()
@@ -497,13 +500,13 @@ def run(op: Operation, action: str, client=None, *, binding: SubmissionBinding |
                 client = client or ToadRemote(op)
                 cutoff_args = ()
                 if binding is not None:
-                    require(getattr(client, "supports_send_cutoff", False) is True,
-                            "reviewed_transport_cutoff_required")
+                    require(getattr(client, "supports_admission_cutoff", False) is True,
+                            "reviewed_admission_cutoff_required")
                     try:
                         cutoff = datetime.fromtimestamp(binding.expires_at, timezone.utc)
                     except (OverflowError, OSError, ValueError) as exc:
                         raise FurnaceError("blocked", "handoff_expiry_outside_client_range") from exc
-                    cutoff_args = ("--send-before", cutoff.isoformat(timespec="seconds").removesuffix("+00:00") + "Z")
+                    cutoff_args = ("--admit-before", cutoff.isoformat(timespec="seconds").removesuffix("+00:00") + "Z")
                 principal = preflight(client)
                 if binding is not None:
                     require(principal == binding.principal, "furnace_principal_changed")

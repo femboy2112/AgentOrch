@@ -73,16 +73,18 @@ archive bytes, the job-only principal and grant expiry. The original intent reco
 `recover_binding` loads the original approved descriptor for status or collection after expiry. The adapter
 refuses a changed binding and never resends an existing intent.
 
-The pinned client lacks a reviewed transport deadline, so it refuses a bound submit before client contact
+The pinned client lacks a reviewed admission deadline, so the adapter refuses a bound submit before client contact
 or creation of a send intent. The adapter forwards the exact grant expiry to the candidate client's
-`submit --send-before` as UTC when the controller supplies a fixture client that supports it. An exact
-cutoff refusal with the original job ID records that this attempt wrote no bytes. A disconnect or a
-response without an authoritative status leaves the intent unknown. Reconcile the original ID in either case.
+`submit --admit-before` as UTC when the controller supplies a fixture client that supports it. The
+candidate client uses the deadline both before starting the upload and when requesting server-side
+admission. A local refusal can establish that this attempt wrote no submit bytes. A separate server
+refusal can establish that this attempt saved no job. A disconnect or a response without an authoritative
+status leaves the intent unknown. Reconcile the original ID in all three cases.
 
-The proposed ToadstoolOS cutoff source is `30670409785f33381b626a4a4b8af2c4f59ff38a`. It is selectable
+The proposed ToadstoolOS cutoff source is `c8a53f035002f313c7c054126af1abedf8678dfc`. It is selectable
 only by the offline wire test through `AGY_TOADSTOOL_CUTOFF_FIXTURE`. The scoped fixture uses a simulated
-job principal and local pipe. It covers an expired client-side attempt and lost reply on a valid send.
-Unbound operator submissions keep the existing client contract. Live bound use still needs a reviewed
-pin reconciliation, server-side admission timing, and physical scoped qualification. There is no model-facing
-submit route. Collection remains `collected_review_required` until a separate verifier and NAS custody check
-attach their evidence.
+job principal and local pipe. It covers expiry separately at the client and server, and one collection
+after a lost reply to a timely send. Unbound operator submissions keep the existing client contract.
+Live bound use still needs reviewed client and server source, pin reconciliation, and physical scoped
+qualification. No model-facing submit route exists. Collection remains `collected_review_required` until
+a separate verifier and NAS custody check attach their evidence.
