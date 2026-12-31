@@ -112,10 +112,13 @@ class Sandbox:
             raise VerifierUnavailable("unable to inspect verifier Python") from exc
         self.stdlib = f"/usr/lib/python{version}"
         self.scratch = scratch
-        self.library_mounts = (self.stdlib, "/usr/lib/x86_64-linux-gnu", "/lib64")
         if not all(Path(path).is_dir() for path in self.library_mounts):
             raise VerifierUnavailable("unsupported Python system library layout")
         _time_left(deadline, cancel, "verifier preparation deadline exceeded")
+
+    @property
+    def library_mounts(self):
+        return self.stdlib, "/usr/lib/x86_64-linux-gnu", "/lib64"
 
     def _command(self, tree, policy, status, code, args):
         return [

@@ -597,6 +597,8 @@ class Run:
         if tree_digest(inspect_tree(self.root / "artifact", task.paths)) != final["tree_sha256"]:
             raise Uncertain("final tree changed after verification")
         self._check_verifier_environment(sandbox, deadline)
+        if runtime_identity() != self.journal.get("pins")["runtime_sha256"]:
+            raise Refused("verifier executable or runtime changed before artifact promotion")
         patch = _patch(base, actual)
         atomic_write(self.root / "artifact.diff", patch)
         receipt = {"schema": 1, "id": task.id, "status": "review_required", "commit": task.commit,

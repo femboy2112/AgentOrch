@@ -198,11 +198,17 @@ class WorkWiring(unittest.TestCase):
     def test_work_forwards_the_same_deadline_and_cancel_to_each_preparation_step(self):
         base = {"main.py": SOURCE}
         journal = Mock(directory=Path("/state"))
-        journal.get.return_value = {"tree_sha256": spec.tree_digest(base), "green": True}
+        baseline = {"tree_sha256": spec.tree_digest(base), "green": True}
+        checkpoints = {"baseline": baseline, "verifier_mount_sha256": "a" * 64}
+        journal.get.side_effect = checkpoints.get
         runner = runtime.Run(journal, None, lambda: False)
         with (patch.object(runtime, "source_files", return_value=base) as source,
+              patch.object(runtime, "inspect_tree", return_value=base),
+              patch.object(runner, "_verify", return_value=baseline),
               patch.object(runtime, "Sandbox") as verifier):
+            verifier.return_value.environment_identity.return_value = checkpoints["verifier_mount_sha256"]
             runner._work(TASK, 17.0)
+        verifier.return_value.environment_identity.assert_called_once_with(17.0, runner.stop)
         source.assert_called_once_with(TASK, deadline=17.0, cancel=runner.stop)
         verifier.assert_called_once_with(journal.directory, deadline=17.0, cancel=runner.stop)
         verifier.return_value.probe.assert_called_once_with(deadline=17.0, cancel=runner.stop)
