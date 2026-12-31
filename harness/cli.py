@@ -138,7 +138,7 @@ def _print_result(result) -> None:
 # Provider tokens that name a real account pool (the account-sharing rule). The
 # broker coordinates these across its two live lines. 'computer-use' is not a
 # provider pool, so it is dropped from a job's pools.
-_POOL_PROVIDERS = ("codex", "agy", "claude", "grok")
+_POOL_PROVIDERS = ("codex", "agy", "claude", "grok", "ollama")
 
 
 def _derive_pools(gen_chain, crit_chain) -> list:
@@ -601,6 +601,10 @@ def _broker_kwargs(dispatch_kwargs: dict) -> dict:
 
 
 def _cmd_do(args) -> int:
+    if roles.ollama_only() and not getattr(args, "direct", False):
+        # The old broker cannot globally admit nested Ollama requests yet.
+        print("Ollama bootstrap requires --direct (broker disabled)", file=sys.stderr)
+        return 1
     gen_chain = args.generator.split(",") if args.generator else None
     crit_chain = args.critic.split(",") if args.critic else None
 
@@ -921,7 +925,13 @@ def _cmd_do(args) -> int:
                     args, args.instruction, _broker_kwargs(dispatch_kwargs), pools
                 )
 
-    result = dispatch(args.instruction, **dispatch_kwargs)
+    try:
+        result = dispatch(args.instruction, **dispatch_kwargs)
+    except ValueError as exc:
+        if not roles.ollama_only():
+            raise
+        print(f"Ollama bootstrap refused: {exc}", file=sys.stderr)
+        return 1
     _print_result(result)
     if getattr(args, "plan_only", False) and result.success:
         # Graph round-trip hint (docs §5 M5): if the emitted plan.json is a graph
@@ -1306,10 +1316,10 @@ def main(argv=None) -> int:
                     help="Extra context appended to the instruction")
     do.add_argument("--generator", type=str, default=None,
                     help=f"Comma-separated generator chain (default: {','.join(roles.GENERATOR_CHAIN)}). "
-                         f"Workers: codex, claude, agy, grok, computer-use.")
+                         f"Workers: codex, claude, agy, grok, computer-use; ollama in bootstrap profile.")
     do.add_argument("--critic", type=str, default=None,
                     help=f"Comma-separated critic chain (default: {','.join(roles.CRITIC_CHAIN)}). "
-                         f"Workers: codex, claude, agy, grok, computer-use.")
+                         f"Workers: codex, claude, agy, grok, computer-use; ollama in bootstrap profile.")
     do.add_argument("--fallback", action=argparse.BooleanOptionalAction, default=True,
                     help="Wrap roles in usage-exhaustion fallback (default on)")
     do.add_argument("--cycles", type=int, default=2,
@@ -1713,6 +1723,9 @@ def main(argv=None) -> int:
 
     args = parser.parse_args(argv)
     _setup_logging(args.verbose)
+    if roles.ollama_only() and args.func not in (_cmd_do, _cmd_runs, _cmd_show):
+        print("Ollama bootstrap only enables do, runs, and show", file=sys.stderr)
+        return 1
     return args.func(args)
 
 

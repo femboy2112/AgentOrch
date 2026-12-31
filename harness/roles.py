@@ -26,6 +26,8 @@ from agy_orchestrator.core.agents.claude_agent import ClaudeAgent
 from agy_orchestrator.core.agents.codex_agent import CodexAgent
 from agy_orchestrator.core.agents.fallback_agent import make_fallback_agent
 from agy_orchestrator.core.agents.grok_agent import GrokAgent
+from agy_orchestrator.core.agents.ollama_agent import OllamaAgent
+from agy_orchestrator.core.agents.ollama_worker import DEFAULT_MODEL as OLLAMA_MODEL
 from agy_orchestrator.core.calibration import CalibrationTable
 
 # Step 12: computer-use as selectable standard worker token (resolves to shim)
@@ -40,8 +42,20 @@ AGENT_CLASSES: Dict[str, Type[AgentInstance]] = {
     "agy": AgyAgent,
     "claude": ClaudeAgent,
     "grok": GrokAgent,
+    "ollama": OllamaAgent,
     # Step 12: 'computer-use' resolves via special-case below (shim, not AgentInstance subclass)
 }
+
+
+def ollama_only() -> bool:
+    return os.environ.get("AGY_OLLAMA_ONLY") == "1"
+
+
+def validate_ollama_chain(chain: List[str]) -> None:
+    if ollama_only() and chain != ["ollama"]:
+        raise ValueError("Ollama-only bootstrap requires exactly one ollama worker per chain")
+    if not ollama_only() and "ollama" in chain:
+        raise ValueError("Ollama bootstrap requires AGY_OLLAMA_ONLY=1")
 
 
 def _class_for(name: str) -> Type[AgentInstance]:
@@ -55,6 +69,7 @@ def _class_for(name: str) -> Type[AgentInstance]:
     keys ``configs_by_cls``/``name_by_cls`` consistently with instantiation. No
     effect on a normal run (env unset → the real class).
     """
+    validate_ollama_chain([name])
     if os.environ.get("AGY_BENCH_MOCK"):
         from agy_orchestrator.core.agents.mock_agent import mock_agent_class_for
         return mock_agent_class_for(name)
@@ -78,6 +93,7 @@ WORKER_FAMILY: Dict[str, str] = {
     "claude": "anthropic",
     "agy": "google",
     "grok": "xai",
+    "ollama": "deepseek",
     "computer-use": "computer-use",
 }
 
@@ -89,6 +105,7 @@ AGENT_DEFAULTS: Dict[str, Dict[str, object]] = {
     # xAI Grok agentic CLI. Only `grok-build` exists today and it REJECTS the
     # reasoning-effort param, so effort is "n/a" and GrokAgent never sends it.
     "grok": {"model": "grok-build", "effort": "n/a"},
+    "ollama": {"model": OLLAMA_MODEL, "effort": "n/a"},
     # Step 12: computer-use token (non-LLM); used by _cfg_for_token + describe_chain
     # Step 10: real_gui_policy/ask_mode travel via shim.computer_use_config (not this defaults map)
     "computer-use": {"model": "computer-use", "effort": "n/a"},
@@ -100,6 +117,9 @@ AGENT_DEFAULTS: Dict[str, Dict[str, object]] = {
 # and dashboard-design.md §8): use codex/agy/grok cycled for generator/critic.
 GENERATOR_CHAIN: List[str] = ["codex", "agy", "grok"]
 CRITIC_CHAIN: List[str] = ["agy", "codex", "grok"]
+if ollama_only():
+    GENERATOR_CHAIN = ["ollama"]
+    CRITIC_CHAIN = ["ollama"]
 
 # Operator request / #78: when codex hits a usage/quota wall (or its model is
 # inaccessible) on its current model, try its OTHER models BEFORE switching
@@ -132,6 +152,8 @@ def _codex_model_fallbacks(
     model that 400s is dropped mid-run). Env AGY_CODEX_MODEL_FALLBACKS overrides the
     order; an empty value disables it. Any name not in the candidate roster is
     dropped (a typo can't reach codex)."""
+    if ollama_only():
+        return {}
     codex_cls = _class_for("codex")
     if codex_cls not in configs_by_cls:
         return {}
@@ -371,6 +393,7 @@ def build_role_agent(
     """
     if not chain:
         raise ValueError("role chain must be non-empty")
+    validate_ollama_chain(chain)
 
     lead_name, lead_cfg = _cfg_for_token(chain[0], codex_config, overrides)
     if model is not None:
@@ -487,6 +510,7 @@ def build_master_agent_class(
     """
     if not chain:
         raise ValueError("role chain must be non-empty")
+    validate_ollama_chain(chain)
     lead_name, lead_cfg = _cfg_for_token(chain[0], codex_config, overrides)
     if lead_name == COMPUTER_USE_TOKEN:
         # cu not supported in master workflows; return a stub class for graceful fail

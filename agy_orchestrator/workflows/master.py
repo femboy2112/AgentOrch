@@ -1084,6 +1084,9 @@ class MasterWorkflow:
             # the workflow session here — resuming it would both contaminate
             # per-branch scoring and pollute the main thread.
             tot_evaluator = self.agent_class(prompt="", model=self.model, effort="high", role="tot-judge")
+            for explorer in [*tot_branches, tot_evaluator]:
+                explorer.cwd = working_directory
+                explorer.read_only = True
             tot = TreeOfThought(
                 tot_branches,
                 tot_evaluator,
@@ -1110,6 +1113,7 @@ class MasterWorkflow:
             if not self.critic_is_distinct:
                 critic_kwargs["session_id"] = workflow_session_id
         adv_generator = self.agent_class(prompt=step_prompt, **gen_kwargs)
+        adv_generator.cwd = working_directory
 
         if best_tot_output:
             adv_prompt = (
@@ -1123,6 +1127,8 @@ class MasterWorkflow:
             adv_prompt = step_prompt
 
         adv_critic = self.critic_agent_class(prompt="", **critic_kwargs)
+        adv_critic.cwd = working_directory
+        adv_critic.read_only = True
 
         adv = AdversarialReview(
             generator_instance=adv_generator,
@@ -1189,6 +1195,8 @@ class MasterWorkflow:
             ),
             **summarize_kwargs
         )
+        summarizer.cwd = working_directory
+        summarizer.read_only = True
         try:
             step_summary = await summarizer.run_async()
             # Update workflow session from summarizer if we don't have one yet

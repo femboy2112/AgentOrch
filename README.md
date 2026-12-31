@@ -2,6 +2,16 @@
 
 Dispatch coding work to multiple LLM CLIs, gate it with real verification, and get a reviewable diff-backed run record every time.
 
+## OPERATION RESURRECTIO (experimental)
+
+The next architecture is Ollama-native, initially using DeepSeek V4.1 Flash.
+The bootstrap is **fixture-qualified only**; no production or R420 qualification
+has occurred. See [roadmap](docs/resurrectio/OPERATION_RESURRECTIO.md) and
+[bootstrap evidence / handoff](docs/resurrectio/BOOTSTRAP.md).
+The historical cloud-CLI descriptions below are retained until migration is
+qualified. `AGY_OLLAMA_ONLY=1` activates the constrained bootstrap without
+silently calling those providers.
+
 ## What is this?
 AgentOrch is a cloud-only multi-LLM orchestrator you run from your own
 workstation. It dispatches implementation work to existing worker CLIs

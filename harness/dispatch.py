@@ -1272,6 +1272,8 @@ async def _run_workflow(
             watchdog_max_bytes=watchdog_max_bytes,
             watchdog_stall=watchdog_stall,
         )
+        if generator_chain == ["ollama"]:
+            gen.role = "draft"
         wf = TestFeedbackWorkflow(gen, verifier, max_iterations=max_iterations,
                                   working_directory=working_directory)
         return await wf.execute(prompt), wf
@@ -1396,6 +1398,8 @@ async def _run_workflow(
                 watchdog_max_bytes=watchdog_max_bytes,
                 watchdog_stall=watchdog_stall,
             )
+            if token == "ollama":
+                slot_agent.role = "draft"
             vote_generators.append(slot_agent)
         wf = VoteWorkflow(
             generators=vote_generators,
@@ -1779,8 +1783,30 @@ async def dispatch_async(
     AgentOrch. The ``runs/<id>/`` artifacts always live under AgentOrch
     (they're orchestrator-internal logs, not user data).
     """
-    generator_chain = generator_chain or list(roles.GENERATOR_CHAIN)
-    critic_chain = critic_chain or list(roles.CRITIC_CHAIN)
+    ollama_bootstrap = roles.ollama_only()
+    generator_chain = generator_chain or (["ollama"] if ollama_bootstrap else list(roles.GENERATOR_CHAIN))
+    critic_chain = critic_chain or (["ollama"] if ollama_bootstrap else list(roles.CRITIC_CHAIN))
+    roles.validate_ollama_chain(generator_chain)
+    roles.validate_ollama_chain(critic_chain)
+    if ollama_bootstrap:
+        if os.environ.get("AGY_BENCH_MOCK"):
+            raise ValueError("Ollama bootstrap refuses legacy benchmark substitution; use the HTTP fixture daemon")
+        if out_dir is None:
+            raise ValueError("Ollama bootstrap requires an explicit disposable --out-dir")
+        if (git_pr or git_pr_continue or reconcile or candidate_setup or web_search
+                or notify or notify_cmd or telegram_enabled):
+            raise ValueError("Ollama bootstrap does not permit publication, reconciliation, setup or web search")
+        if not (mode in ("feedback", "vote") or (mode == "master" and plan_only)):
+            raise ValueError("Ollama bootstrap supports feedback, vote, and master --plan-only only")
+        if not plan_only and not test_cmd:
+            raise ValueError("Ollama bootstrap requires an operator verification command")
+        baseline_gate = not plan_only
+        fallback = False
+        telegram_enabled = False
+        max_parallel_workers = 1
+        branches = min(2, max(1, branches))
+        max_iterations = min(3, max(1, max_iterations))
+
     codex_config = ["tools.web_search=true"] if web_search else None
     cu_config: Dict[str, Any] = {
         "mode": computer_use_mode or "ISOLATED",
@@ -2301,6 +2327,11 @@ async def dispatch_async(
     reconciliation_result = None  # #43: set after a converged build if --reconcile
     reconcile_status = None  # #44: why reconcile did/didn't run; persisted to meta.json
     try:
+        if ollama_bootstrap and not plan_only and (
+            baseline_result is None or baseline_result.ok or baseline_result.timeout
+            or baseline_result.resource_exceeded or baseline_result.infra_suspected
+        ):
+            raise ValueError("Ollama bootstrap requires a discriminating non-infrastructure red baseline")
         if _is_cu:
             # Step 12 minimal glue: exercise the real adapter (writes events.jsonl under runs/<id>/,
             # respects --out-dir via harness snapshot scope, supports cu params).
@@ -2358,6 +2389,13 @@ async def dispatch_async(
                 workflow_sink=workflow_sink,
             ))
 
+            if ollama_bootstrap and not plan_only and getattr(workflow, "verified", False):
+                # A vote candidate verifier ran on a different tree. Recheck the
+                # delivered tree, not just the candidate or in-loop status.
+                final_gate = await verifier.verify(working_directory=str(work_dir))
+                if not final_gate.ok:
+                    workflow.verified = False
+                    workflow.approved = False
             # Reconciliation / Integration-Skeptic station (#43): runs AFTER the
             # build converges (and, when a verifier gated it, only when GREEN) to
             # trace each goal-named mechanism to the live execution path. The bus
@@ -2525,6 +2563,29 @@ async def dispatch_async(
                 "; ".join(f"{v['path']} ({v['reason']})" for v in protect_violations),
             )
 
+    if ollama_bootstrap and plan_only:
+        if diff.changed or getattr(workflow, "plan_degraded", False) or not success:
+            success = False
+            error = error or "Ollama bootstrap plan failed or changed the workspace"
+            quality["acceptance"] = "not_accepted"
+        else:
+            quality["acceptance"] = "plan_review_only"
+    if ollama_bootstrap and not plan_only:
+        reasons = []
+        if quality.get("confidence") != "verified":
+            reasons.append("verifier did not confirm the implementation")
+        if (baseline_result is None or baseline_result.ok or baseline_result.timeout
+                or baseline_result.resource_exceeded or getattr(baseline_result, "infra_suspected", False)):
+            reasons.append("no discriminating failing baseline")
+        if not diff.changed:
+            reasons.append("no changed artifact")
+        if not success or reasons:
+            success = False
+            if reasons:
+                error = "; ".join(filter(None, [error, *reasons]))
+            quality["acceptance"] = "not_accepted"
+        else:
+            quality["acceptance"] = "fixture_verified_review_required"
     # Reconciliation verdict (#43): a DISTINCT status, never folded into the
     # verifier's ok. Persist the durable artifact and surface findings. Under the
     # default "warn" disposition the run's success is untouched; only an explicit
@@ -2729,7 +2790,7 @@ async def dispatch_async(
     # sweep's gate, so a critic-approved-but-tests-failed run doesn't
     # pollute the routing baselines. We use the lead generator worker as
     # the key; multi-stage modes (cascade, pat, master) inherit it.
-    if quality.get("confidence") == "verified":
+    if quality.get("confidence") == "verified" and not ollama_bootstrap:
         append_live_row(
             worker=lead_token,
             model=str(lead_cfg.get("model", "") or ""),

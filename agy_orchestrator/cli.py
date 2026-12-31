@@ -188,6 +188,9 @@ def main():
     chain_parser.add_argument("--fallback", action=argparse.BooleanOptionalAction, default=True, help="Wrap each stage in usage-exhaustion fallback: primary->agy->claude->codex (cycling). Default on; --no-fallback to disable.")
 
     args = parser.parse_args()
+    from harness.roles import ollama_only
+    if ollama_only():
+        parser.error("Legacy standalone CLI disabled in Ollama-only bootstrap; use harness do --direct")
 
     profile = UserProfile(claude_plan=args.claude_plan, codex_plan=args.codex_plan, agy_plan=args.agy_plan)
 

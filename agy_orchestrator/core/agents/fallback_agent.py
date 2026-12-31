@@ -369,6 +369,14 @@ def make_fallback_agent(
                     hook(sub, agent_cls)
                 except Exception as exc:  # never let a bad hook block a real call
                     logger.warning("[Fallback] post_construct_hook raised: %s", exc)
+            # The workflow may set a candidate/node cwd after the wrapper's
+            # initial hook. A sub-hook capturing the base cwd must not undo it.
+            if self.cwd is not None:
+                sub.cwd = self.cwd
+            if getattr(self, "role", None):
+                sub.role = self.role
+            if getattr(self, "read_only", False):
+                sub.read_only = True
             return sub
 
         def _emit_orchestration(self, **fields) -> None:
