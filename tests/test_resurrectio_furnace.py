@@ -19,12 +19,12 @@ from unittest.mock import patch
 
 from agy_orchestrator.execution import furnace
 from agy_orchestrator.execution.furnace_handoff import (
-    Grant, operation_id, recover_binding, submission_binding,
+    MAX_CANCEL_SECONDS, Grant, operation_id, permit_cancel, recover_binding, revoke_cancel_permit,
+    submission_binding,
 )
 
 JOB_ID = "672359cc1ce79889dac1dd696e4ef5ac"
 PRINCIPAL = "bd751c37ecaaaf1e"
-CUTOFF_FIXTURE_COMMIT = "c8a53f035002f313c7c054126af1abedf8678dfc"
 
 
 class FakeRemote:
@@ -38,7 +38,8 @@ class FakeRemote:
         self.reason = None
         self.disconnected = False
         self.supports_admission_cutoff = True
-        self.cutoff_refusal = None
+        self.submit_reply = None
+        self.lose_cancel = False
         self.collect_code = 0
         self.log = b"\nRan 1 test in 0.001s\n\nOK\n"
         self.outputs = {}
@@ -63,10 +64,12 @@ class FakeRemote:
             self.sealed_tracked_content = (repo / "source.txt").read_text()
             if self.disconnected:
                 raise subprocess.TimeoutExpired("fake scoped send", 1)
-            if self.cutoff_refusal is not None:
-                return self.cutoff_refusal
+            if self.submit_reply is not None:
+                return self.submit_reply
         if action == "cancel":
             self.state = "CANCELED"
+            if self.lose_cancel:
+                return 69, b"UNREACHABLE  The server sent no reply.\n"
         if action == "collect":
             assert args == ("collect", self.op.job_id, "--out", str(self.op.state_dir / "results"), "--keep")
             self.write_receipt(Path(args[3]) / self.op.job_id)
@@ -215,7 +218,7 @@ class FurnaceTests(unittest.TestCase):
                 grant, fake = self.bound_fixture(attempt=attempt)
                 op = grant.operation
                 reported = op.job_id if matching else "0" * 32
-                fake.cutoff_refusal = (1, (
+                fake.submit_reply = (1, (
                     f"SEND_CUTOFF  {reported}: this attempt stopped before writing any job bytes. "
                     f"Check status {reported} for an earlier attempt.\n"
                 ).encode())
@@ -227,6 +230,151 @@ class FurnaceTests(unittest.TestCase):
                 with self.assertRaisesRegex(furnace.FurnaceError, "existing_intent_resume_with_status"):
                     furnace.run(op, "submit", fake, binding=binding)
                 self.assertEqual([call[0] for call in fake.calls].count("submit"), 1)
+
+    def refused_send(self, attempt, word, code, status=("UNKNOWN", "NO_RECORD")):
+        grant, fake = self.bound_fixture(attempt=attempt)
+        fake.submit_reply = (code, f"JOB  {grant.operation.job_id}\n{word}  fixture words\n".encode())
+        fake.state, fake.reason = status
+        binding = self.bind(grant)
+        return grant, fake, binding, furnace.run(grant.operation, "submit", fake, binding=binding)
+
+    def test_a_server_refusal_counts_once_a_status_finds_no_job(self):
+        cases = (("ADMISSION_CUTOFF", 1, "blocked", "handoff_server_admission_cutoff"),
+                 ("BAD_SPEC", 1, "blocked", "server_refused_nothing_placed"),  # a server that lacks the header
+                 ("BUSY", 75, "busy", "server_refused_nothing_placed"))
+        for attempt, (word, code, status, reason) in enumerate(cases, start=1):
+            with self.subTest(word=word):
+                grant, fake, binding, sent = self.refused_send(attempt, word, code)
+                self.assertEqual((sent["status"], sent["reason"]), (status, reason))
+                self.assertEqual([call[0] for call in fake.calls][-2:], ["submit", "status"])
+                with patch.object(furnace.time, "time", return_value=grant.expires_at + 1):
+                    for action in ("status", "collect"):  # the server still has no job: the verdict stays
+                        later = furnace.run(grant.operation, action, fake, binding=binding)
+                        self.assertEqual((later["status"], later["reason"]), (status, reason))
+                    with self.assertRaisesRegex(furnace.FurnaceError, "handoff_expired_before_send"):
+                        furnace.run(grant.operation, "submit", fake, binding=binding)
+                self.assertEqual([call[0] for call in fake.calls].count("submit"), 1)
+
+    def test_a_refusal_without_a_verified_absence_is_unknown(self):
+        grant, fake, binding, sent = self.refused_send(1, "DUPLICATE", 1, ("RUNNING", None))
+        self.assertEqual(sent["status"], "unknown_effect")  # not a word that proves anything
+        grant, fake, binding, sent = self.refused_send(2, "BUSY", 75, ("RUNNING", None))
+        self.assertEqual((sent["status"], sent["reason"]), ("unknown_effect", "server_refusal_unverified"))
+        self.assertEqual(furnace.run(grant.operation, "status", fake, binding=binding)["status"], "running")
+
+        for attempt, failure in enumerate(("lost", "unreachable"), start=3):
+            with self.subTest(failure=failure):
+                grant, fake = self.bound_fixture(attempt=attempt)
+                fake.submit_reply = (1, f"JOB  {grant.operation.job_id}\nADMISSION_CUTOFF  late\n".encode())
+
+                def client(args, fake=fake, failure=failure):
+                    if args[0] != "status":
+                        return fake(args)
+                    if failure == "lost":
+                        raise subprocess.TimeoutExpired("fake status", 1)
+                    return 69, b"UNREACHABLE  no answer\n"
+
+                client.supports_admission_cutoff = True
+                sent = furnace.run(grant.operation, "submit", client, binding=self.bind(grant))
+                self.assertEqual((sent["status"], sent["reason"]), ("unknown_effect", "server_refusal_unverified"))
+
+    def test_a_job_seen_later_drops_the_kept_refusal(self):
+        grant, fake, binding, sent = self.refused_send(1, "BAD_SPEC", 1)
+        fake.state, fake.reason = "RUNNING", None
+        self.assertEqual(furnace.run(grant.operation, "status", fake, binding=binding)["status"], "running")
+        fake.state, fake.reason = "UNKNOWN", "NO_RECORD"
+        later = furnace.run(grant.operation, "status", fake, binding=binding)
+        self.assertEqual((later["status"], later["reason"]), ("unknown_effect", "NO_RECORD"))
+
+    def sent_and_expired(self, attempt=1):
+        grant, fake = self.bound_fixture(attempt=attempt)
+        binding = self.bind(grant)
+        furnace.run(grant.operation, "submit", fake, binding=binding)
+        later = patch.object(furnace.time, "time", return_value=grant.expires_at + 5)
+        later.start()
+        self.addCleanup(later.stop)
+        return grant, fake, binding, grant.expires_at + 5
+
+    def test_cancel_after_expiry_needs_its_own_permit_which_cannot_send(self):
+        grant, fake, binding, now = self.sent_and_expired()
+        op = grant.operation
+        with self.assertRaisesRegex(furnace.FurnaceError, "handoff_expired_before_cancel"):
+            furnace.run(op, "cancel", fake, binding=binding)
+        permit = permit_cancel(grant, principal="controller", now=now, expires_at=now + 600)
+        calls = list(fake.calls)
+        for action in ("submit", "status", "collect", "preflight"):
+            with self.assertRaisesRegex(furnace.FurnaceError, "cancel_permit_only_cancels"):
+                furnace.run(op, action, fake, binding=binding, cancel_permit=permit)
+        with self.assertRaisesRegex(furnace.FurnaceError, "handoff_expired_before_send"):
+            furnace.run(op, "submit", fake, binding=binding)
+        self.assertEqual(fake.calls, calls)
+
+        fake.lose_cancel = True
+        lost = furnace.run(op, "cancel", fake, binding=binding, cancel_permit=permit)
+        self.assertEqual((lost["status"], lost["reason"]), ("unknown_effect", "remote_reply_unavailable"))
+        self.assertEqual(furnace.run(op, "status", fake, binding=binding)["status"], "cancelled")
+        fake.lose_cancel = False
+        self.assertEqual(furnace.run(op, "cancel", fake, binding=binding, cancel_permit=permit)["status"],
+                         "cancelled")
+        self.assertEqual({call for call in fake.calls if call[0] == "cancel"}, {("cancel", op.job_id)})
+        self.assertEqual([call[0] for call in fake.calls].count("submit"), 1)
+
+    def test_a_cancel_permit_is_bound_to_one_job_owner_and_time(self):
+        grant, fake, binding, now = self.sent_and_expired()
+        op = grant.operation
+        unrecorded = furnace.CancelPermit(binding.handoff_sha256, op.job_id, binding.principal, now + 600)
+        for permit, reason in (
+            (unrecorded, "missing_cancel_permit"),
+            (replace(unrecorded, job_id="0" * 32), "cancel_permit_for_another_operation"),
+            (replace(unrecorded, principal="0" * 16), "cancel_permit_for_another_operation"),
+            (replace(unrecorded, handoff_sha256="0" * 64), "cancel_permit_for_another_operation"),
+        ):
+            with self.subTest(reason=reason), self.assertRaisesRegex(furnace.FurnaceError, reason):
+                furnace.run(op, "cancel", fake, binding=binding, cancel_permit=permit)
+        with self.assertRaisesRegex(furnace.FurnaceError, "wrong_handoff_principal"):
+            permit_cancel(grant, principal="co-tenant", now=now, expires_at=now + 600)
+        with self.assertRaisesRegex(furnace.FurnaceError, "invalid_cancel_permit_expiry"):
+            permit_cancel(grant, principal="controller", now=now, expires_at=now + MAX_CANCEL_SECONDS + 1)
+        permit = permit_cancel(grant, principal="controller", now=now, expires_at=now + 600)
+        with self.assertRaisesRegex(furnace.FurnaceError, "cancel_permit_revoked_or_changed"):
+            furnace.run(op, "cancel", fake, binding=binding, cancel_permit=replace(permit, expires_at=now + 900))
+        with patch.object(furnace.time, "time", return_value=now + 600):
+            with self.assertRaisesRegex(furnace.FurnaceError, "cancel_permit_expired"):
+                furnace.run(op, "cancel", fake, binding=binding, cancel_permit=permit)
+        fake.role = "admin"  # no other route: the live caller must still be the job-only owner
+        with self.assertRaisesRegex(furnace.FurnaceError, "job_only_ownership_required"):
+            furnace.run(op, "cancel", fake, binding=binding, cancel_permit=permit)
+        fake.role = "job"
+        self.assertNotIn("cancel", [call[0] for call in fake.calls])
+
+    def test_a_revoked_cancel_permit_stops_working_and_cannot_be_renewed(self):
+        grant, fake, binding, now = self.sent_and_expired()
+        permit = permit_cancel(grant, principal="controller", now=now, expires_at=now + 600)
+        with self.assertRaisesRegex(furnace.FurnaceError, "wrong_handoff_principal"):
+            revoke_cancel_permit(grant, principal="co-tenant")
+        revoke_cancel_permit(grant, principal="controller")
+        with self.assertRaisesRegex(furnace.FurnaceError, "cancel_permit_revoked_or_changed"):
+            furnace.run(grant.operation, "cancel", fake, binding=binding, cancel_permit=permit)
+        with self.assertRaisesRegex(furnace.FurnaceError, "cancel_permit_revoked"):
+            permit_cancel(grant, principal="controller", now=now, expires_at=now + 600)
+        self.assertNotIn("cancel", [call[0] for call in fake.calls])
+
+    def test_a_cancel_permit_needs_a_job_this_grant_sent(self):
+        grant, _fake = self.bound_fixture()
+        self.bind(grant)
+        now = int(time.time())
+        with self.assertRaisesRegex(furnace.FurnaceError, "no_sent_operation_to_cancel"):
+            permit_cancel(grant, principal="controller", now=now, expires_at=now + 600)
+
+    def test_the_default_client_refuses_the_candidate_source(self):
+        self.assertNotEqual(furnace.CANDIDATE_TOADSTOOL_COMMIT, furnace.TOADSTOOL_COMMIT)
+        self.assertIs(furnace.ToadRemote.supports_admission_cutoff, False)
+        op = furnace.Operation.load(self.config)
+        with mock.patch.object(furnace, "git", side_effect=lambda _repo, *args, **_: {
+            "--show-toplevel": str(op.client_checkout).encode(),
+            "HEAD": furnace.CANDIDATE_TOADSTOOL_COMMIT.encode(),
+        }.get(args[-1], b"")), self.assertRaisesRegex(furnace.FurnaceError, "reviewed_toadstool_checkout_required"):
+            furnace.ToadRemote(op)
 
     def test_exact_named_commit_is_sent_once_and_checked_collection_survives_restart(self):
         op = furnace.Operation.load(self.config)
@@ -395,19 +543,25 @@ class FurnaceTests(unittest.TestCase):
         checkout = Path(os.environ["AGY_TOADSTOOL_CUTOFF_FIXTURE"]).resolve()
         self.check_wire(checkout, bound=True, expiry="server")
 
-    def check_wire(self, checkout, *, bound=False, expiry=None):
+    @unittest.skipUnless(os.getenv("AGY_TOADSTOOL_CUTOFF_FIXTURE"), "requires exact proposed cutoff fixture")
+    def test_candidate_wire_cancels_a_running_job_after_expiry_under_a_permit(self):
+        checkout = Path(os.environ["AGY_TOADSTOOL_CUTOFF_FIXTURE"]).resolve()
+        self.check_wire(checkout, bound=True, cancel=True)
+
+    def check_wire(self, checkout, *, bound=False, expiry=None, cancel=False):
         fixture = self.repo / "tests"
         fixture.mkdir()
         (fixture / "test_smoke.py").write_text(
-            "import unittest\nclass Smoke(unittest.TestCase):\n    def test_synthetic(self):\n"
-            "        self.assertEqual(2 + 2, 4)\n"
+            "import time\nimport unittest\nclass Smoke(unittest.TestCase):\n    def test_synthetic(self):\n"
+            f"        time.sleep({40 if cancel else 0})\n        self.assertEqual(2 + 2, 4)\n"
         )
         op = furnace.Operation.load({
             **self.config, "client_checkout": str(checkout), "commit": self.commit_all(),
             "job_id": operation_id("controller", "campaign", "wire", "verify", 1),
         })
         if bound:
-            self.assertEqual(furnace.git(checkout, "rev-parse", "HEAD").decode().strip(), CUTOFF_FIXTURE_COMMIT)
+            self.assertEqual(furnace.git(checkout, "rev-parse", "HEAD").decode().strip(),
+                             furnace.CANDIDATE_TOADSTOOL_COMMIT)
             self.assertEqual(furnace.git(checkout, "status", "--porcelain", "--untracked-files=all"), b"")
             key_options = ()
         else:
@@ -423,7 +577,8 @@ class FurnaceTests(unittest.TestCase):
                 calls = []
 
                 def client(args):
-                    lose = "none" if expiry else "submit"
+                    first_cancel = args[0] == "cancel" and "cancel" not in calls
+                    lose = "none" if expiry else "cancel" if first_cancel else "submit"
                     code, stdout, stderr, sent = self.by(self.ALICE, *key_options, *args, lose=lose)
                     calls.extend(sent)
                     return code, (stdout + stderr).encode()
@@ -457,6 +612,22 @@ class FurnaceTests(unittest.TestCase):
                     return
                 self.assertEqual(sent["status"], "unknown_effect")
                 self.assertEqual(self.job(op.job_id)["spec"], op.spec(sent["source"]))
+                if cancel:
+                    self.settle(op.job_id, "RUNNING")
+                    later = grant.expires_at + 5
+                    with mock.patch.object(furnace, "time", SimpleNamespace(time=lambda: later)):
+                        with self.assertRaisesRegex(furnace.FurnaceError, "handoff_expired_before_cancel"):
+                            furnace.run(op, "cancel", client, binding=binding)
+                        permit = permit_cancel(grant, principal="controller", now=later, expires_at=later + 600)
+                        lost = furnace.run(op, "cancel", client, binding=binding, cancel_permit=permit)
+                        self.assertEqual(lost["reason"], "remote_reply_unavailable")
+                        for _ in range(2):
+                            self.assertEqual(furnace.run(op, "status", client, binding=binding)["status"],
+                                             "cancelled")
+                            self.assertEqual(furnace.run(op, "cancel", client, binding=binding,
+                                                         cancel_permit=permit)["status"], "cancelled")
+                    self.assertEqual((calls.count("submit"), len(self.launches())), (1, 1))
+                    return
                 self.settle(op.job_id, "SUCCEEDED")
                 self.assertEqual(furnace.run(op, "collect", client, binding=binding)["status"],
                                  "collected_review_required")

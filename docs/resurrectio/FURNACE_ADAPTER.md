@@ -74,17 +74,59 @@ archive bytes, the job-only principal and grant expiry. The original intent reco
 refuses a changed binding and never resends an existing intent.
 
 The pinned client lacks a reviewed admission deadline, so the adapter refuses a bound submit before client contact
-or creation of a send intent. The adapter forwards the exact grant expiry to the candidate client's
-`submit --admit-before` as UTC when the controller supplies a fixture client that supports it. The
-candidate client uses the deadline both before starting the upload and when requesting server-side
-admission. A local refusal can establish that this attempt wrote no submit bytes. A separate server
-refusal can establish that this attempt saved no job. A disconnect or a response without an authoritative
-status leaves the intent unknown. Reconcile the original ID in all three cases.
+or creation of a send intent. With a fixture client that declares support, the adapter forwards the exact grant
+expiry as `submit --admit-before` in UTC. That client uses the deadline before starting the upload and asks the
+server to hold its saving of the job to it. The expiry bounds when the job is saved on the server, not when it
+starts or ends, and it is not an atomic expiry: see "When a job counts as saved" in ToadstoolOS
+`docs/FURNACE-REFERENCE.md`. A job saved late ends `CANCELED (ADMISSION_CUTOFF)` without being launched, and the
+adapter reports `cancelled` with that reason.
 
-The proposed ToadstoolOS cutoff source is `c8a53f035002f313c7c054126af1abedf8678dfc`. It is selectable
-only by the offline wire test through `AGY_TOADSTOOL_CUTOFF_FIXTURE`. The scoped fixture uses a simulated
-job principal and local pipe. It covers expiry separately at the client and server, and one collection
-after a lost reply to a timely send. Unbound operator submissions keep the existing client contract.
-Live bound use still needs reviewed client and server source, pin reconciliation, and physical scoped
-qualification. No model-facing submit route exists. Collection remains `collected_review_required` until
-a separate verifier and NAS custody check attach their evidence.
+### What a submit can say
+
+| Outcome | `status` / `reason` | How the adapter knows |
+| --- | --- | --- |
+| refused before sending | no record, or `blocked` / `handoff_expired_before_send`, `handoff_transport_cutoff` | its own check, or the client's exact non-send line for this job ID |
+| refused by the server, nothing placed | `blocked` or `busy` / `handoff_server_admission_cutoff`, `server_refused_nothing_placed` | a known refusal word, then a `status` call that answers `UNKNOWN (NO_RECORD)` |
+| unknown | `unknown_effect` | a lost reply, a lost or failed follow-up `status` (`server_refusal_unverified`), or any other answer |
+
+A refusal word alone is never enough. Once an attempt is known to have placed nothing, a later `status` or `collect`
+that also finds no job keeps that verdict. A later answer that shows a job replaces it. No outcome permits a second
+send under the same record: reconcile the original ID. A server without the cutoff refuses the field
+(`BAD_SPEC`) and the job is not sent again without it.
+
+### Cancelling after the grant has expired
+
+A bound `cancel` needs the grant to be unexpired, or a separate cancel permit. The operator records one with
+`furnace_handoff.permit_cancel(grant, principal=..., now=..., expires_at=...)` and passes the result to
+`furnace.run(op, "cancel", client, binding=binding, cancel_permit=permit)`.
+
+- It names one handoff, one operation ID and one Furnace principal, and only for an operation this grant has sent.
+- It has its own expiry, at most four hours ahead. `revoke_cancel_permit` withdraws it for good.
+- It works with `cancel` alone. It cannot submit, and it does not move the grant's expiry.
+- The live caller must still be that job-only principal with ownership enforced. There is no administrator route.
+- A lost cancel reply is `unknown_effect`. `status` settles it; cancelling again is safe.
+
+The permit is the adapter's rule. The server does not know of it: there the job key may cancel its own jobs at any
+time, and the console can always stop a job. There is no command line for bound operations.
+
+### The candidate source, not adopted
+
+`furnace.CANDIDATE_TOADSTOOL_COMMIT` is `200f4cabb542722424460308875054fba50f04e2` (client blob
+`a8abde9e039847ddda8ad23b34e352f37b688b51`, catalog unchanged). Only the offline wire tests use it, through
+`AGY_TOADSTOOL_CUTOFF_FIXTURE`. `ToadRemote` still accepts `TOADSTOOL_COMMIT` alone and does not declare the
+cutoff, so a bound submit is refused. Adopting it would need, in order:
+
+1. That ToadstoolOS source reviewed and on `main`.
+2. A server with the cutoff running on the R420. That is an image or candidate-server decision of the owner's.
+3. Every operation recorded under the old pin collected or reconciled first. `TOADSTOOL_COMMIT` is part of each
+   operation's pin, so after the change the adapter refuses the old records and prepared handoffs.
+4. A reviewed change that sets `TOADSTOOL_COMMIT` to the adopted commit and `ToadRemote.supports_admission_cutoff`
+   to true, with these tests run against it.
+5. The job-only enrollment and physical qualification described above, which have not run.
+
+The scoped fixture uses a simulated job principal and local pipes. Unbound operator submissions keep the existing
+client contract. No model-facing submit route exists. Collection remains `collected_review_required` until a
+separate verifier and NAS custody check attach their evidence.
+
+On 2026-12-31, on the laptop, `tests/test_resurrectio_furnace.py` and `tests/test_furnace_handoff.py` passed 41
+tests with no skips, against clean checkouts of the pinned and the candidate source. This is fixture evidence.
