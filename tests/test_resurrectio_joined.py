@@ -7,7 +7,9 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -24,7 +26,7 @@ from agy_orchestrator.execution import furnace, furnace_handoff
 from agy_orchestrator.resurrectio import broker, cli, runtime
 from agy_orchestrator.resurrectio.joined import INTENT, PROPOSAL, SETTLED
 from agy_orchestrator.resurrectio.runtime import Run
-from agy_orchestrator.resurrectio.spec import Refused, Task, digest
+from agy_orchestrator.resurrectio.spec import Refused, Task, digest, source_files, tree_digest
 from agy_orchestrator.resurrectio.state import Admission, Journal, private_dir
 from scripts.resurrectio_fixture import NORMALIZE_SOLUTION, git, prepare_joined, write_json
 
@@ -33,6 +35,40 @@ GOOD = b'print("A ready")\n'
 WRONG = b'print("A wrong")\n'
 ALSO_WRONG = b'print("A still wrong")\n'
 RUN = "joined"
+
+# The adapter client and the broker command as two real processes, for the signals of a real kill.
+SLOW_CLIENT = """
+import json, os, sys, time
+from pathlib import Path
+marks, args = Path(sys.argv[1]), sys.argv[2:]
+if args[0] == "doctor":
+    print((marks / "doctor.json").read_text())
+elif args[0] == "ready":
+    print("ANSWER  YES  for catalog")
+elif args[0] == "submit":
+    (marks / "pid.new").write_text(str(os.getpid()))
+    os.rename(marks / "pid.new", marks / "pid")
+    time.sleep(60)
+else:
+    print("UNKNOWN (NO_RECORD)  " + args[1])
+    sys.exit(1)
+"""
+BROKER_CHILD = """
+import sys
+from pathlib import Path
+from agy_orchestrator.execution import furnace
+from agy_orchestrator.resurrectio import cli
+marks, state, grant, run_id = sys.argv[1:]
+
+def stand_in(self, op):
+    self.command = (sys.executable, "-B", str(Path(marks) / "client.py"), marks)
+    self.cwd, self.state = marks, op.state_dir
+    self.environment = {"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}
+
+furnace.ToadRemote.__init__ = stand_in
+furnace.ToadRemote.supports_admission_cutoff = True
+raise SystemExit(cli.main(["--state-dir", state, "broker", "step", "--grant", grant, run_id]))
+"""
 
 
 def attempt(content, previous=BASE):
@@ -49,6 +85,7 @@ class Wire:
         self.jobs, self.calls, self.finishes = {}, [], finishes
         self.mutation, self.log = {}, b"\nRan 1 test in 0.001s\n\nOK\n"
         self.duplicate_submit = self.lose_submit = False
+        self.refused_collects = 0
         self.on = {}
 
     def verbs(self, name):
@@ -81,6 +118,9 @@ class Wire:
         job = args[1]
         if verb == "cancel":
             self.jobs[job] = "CANCELED"
+        if verb == "collect" and self.refused_collects:
+            self.refused_collects -= 1
+            return 1, b"REFUSED  not collected\n"
         if verb == "collect":
             results = Path(args[args.index("--out") + 1])
             state_dir = results.parent
@@ -141,8 +181,25 @@ class Joined(unittest.TestCase):
                   "profile": "python-tests", "count": 2, "expires_at": int(time.time()) + 300, **changes}
         return broker.JobGrant.parse(json.dumps(fields).encode())
 
-    def graph(self, daemon=None):
-        raw = None if daemon is None else self.manifest(daemon.server.server_port)
+    def two_nodes(self, port, second, **node):
+        """Node a as usual, and a second one that writes b.py."""
+        (self.repo / "b.py").write_bytes(BASE)
+        git(self.repo, "add", "b.py")
+        git(self.repo, "commit", "-qm", "A second synthetic program")
+        self.commit = git(self.repo, "rev-parse", "HEAD")
+        oracle = self.root / "oracle-b.json"
+        write_json(oracle, {"version": 1, "entrypoint": "b.py", "cases": [
+            {"stdin": word, "stdout": "A ready\n"} for word in ("first\n", "second\n")]})
+        data = json.loads(self.manifest(port))
+        data["read_paths"] = data["write_paths"] = ["a.py", "b.py"]
+        data["graph"].append({"id": second, "after": [], "objective": "Make b.py print the ready line",
+                              "write_paths": ["b.py"],
+                              "oracle": {"path": str(oracle), "sha256": digest(oracle.read_bytes())}, **node})
+        return json.dumps(data).encode()
+
+    def graph(self, daemon=None, raw=None):
+        if daemon is not None:
+            raw = self.manifest(daemon.server.server_port)
         with Journal(self.state, RUN, create=True) as journal:
             Run(journal, self.admission, lambda: False).execute(raw)
             return journal.inspect(events=True)
@@ -396,6 +453,211 @@ class JoinedPathTests(Joined):
         self.assertEqual(wire.verbs("cancel"), [("cancel", next(iter(wire.jobs)))])
         self.assertEqual(self.graph()["status"], "cancelled")
 
+    def test_a_cancel_that_arrives_during_a_broker_step_stops_the_send(self):
+        self.proposed()
+        wire, seen = Wire(), []
+
+        def cancel_now(_args):
+            with Journal(self.state, RUN) as journal:
+                journal.cancel()
+                seen.append(journal.get("status"))
+
+        wire.on["ready"] = cancel_now
+        with self.assertRaisesRegex(Refused, "cancelled, finished or interrupted"):
+            self.step(wire, self.grant())
+        self.assertEqual(seen, ["waiting_for_broker"])  # the broker holds the run: only the request shows
+        self.assertEqual([call[0] for call in wire.calls], ["doctor", "ready"])
+        self.assertEqual(list(self.furnace_state.glob("*.json")), [])
+        self.assert_nothing_sent(wire)
+
+    def test_a_manifest_changed_after_the_run_was_pinned_sends_nothing(self):
+        self.proposed()
+        wire = Wire()
+        manifest = self.state / RUN / "manifest.json"
+        data = json.loads(manifest.read_bytes())
+        manifest.write_bytes(json.dumps({**data, "objective": "Something else"}).encode())
+        with self.assertRaisesRegex(Refused, "differs from the pinned task"):
+            self.step(wire, self.grant())
+        self.assert_nothing_sent(wire)
+
+    def test_a_grant_changed_after_an_operation_was_recorded_sends_nothing(self):
+        self.proposed()
+        wire, grant = Wire(), self.grant()
+
+        def hang(_args):
+            raise subprocess.TimeoutExpired("fake preflight", 1)
+
+        wire.on["ready"] = hang
+        with self.assertRaises(subprocess.TimeoutExpired):
+            self.step(wire, grant)  # recorded, not sent
+        self.assertIsNotNone(self.checkpoint(INTENT.format("a", 1)))
+        wire.on.clear()
+        with self.assertRaisesRegex(Refused, "grant changed after this operation was recorded"):
+            self.step(wire, self.grant(expires_at=grant.expires_at + 60))
+        self.assert_nothing_sent(wire)
+        self.assertEqual(self.step(wire, grant)["status"], "settled")
+        self.assertEqual(len(wire.verbs("submit")), 1)
+
+    def test_only_the_named_principal_revokes(self):
+        with self.assertRaisesRegex(Refused, "wrong principal"):
+            broker.revoke(self.grant(), principal="someone")
+        self.assertFalse((self.furnace_state / "revoked").exists())
+
+    def test_a_failed_job_whose_receipt_did_not_come_down_is_collected_again(self):
+        self.proposed()
+        wire, grant = Wire(finishes="FAILED"), self.grant()
+        wire.refused_collects = 1
+        result = self.step(wire, grant)
+        self.assertEqual((result["status"], result["job"], result["reason"]),
+                         ("waiting", "task_failed", "no_collected_receipt"), result)
+        self.assertIsNone(self.checkpoint(SETTLED.format("a", 1)))
+        self.assertEqual(self.step(wire, grant), {"status": "settled", "job": "task_failed", "reason": None})
+        self.assertIsNotNone(self.checkpoint(SETTLED.format("a", 1))["receipt_sha256"])
+        self.assertEqual(len(wire.verbs("submit")), 1)
+
+    def test_a_kill_or_a_closed_terminal_during_the_send_takes_the_client_with_it(self):
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=number.name):
+                self.fixture()
+                self.proposed()
+                marks = self.root / "marks"
+                marks.mkdir()
+                (marks / "client.py").write_text(SLOW_CLIENT)
+                (marks / "doctor.json").write_bytes(furnace.encode({
+                    "caller": {"principal": PRINCIPAL, "role": "job"},
+                    "catalog_sha256": furnace.CATALOG_SHA256, "enforce": True}))
+                grant = marks / "grant.json"
+                grant.write_text(json.dumps({
+                    "schema": 1, "grant_id": "grant-kill", "principal": broker.principal_name(),
+                    "campaign": "campaign", "furnace_principal": PRINCIPAL,
+                    "client_checkout": str(self.root / "client"), "state_dir": str(self.furnace_state),
+                    "repository": str(self.repo), "commit": self.commit, "profile": "python-tests",
+                    "count": 1, "expires_at": int(time.time()) + 300}))
+                grant.chmod(0o600)
+                command = subprocess.Popen(
+                    (sys.executable, "-B", "-c", BROKER_CHILD, str(marks), str(self.state), str(grant), RUN),
+                    cwd=Path(__file__).resolve().parents[1], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+                self.addCleanup(command.stdout.close)
+                self.addCleanup(command.kill)
+                deadline = time.monotonic() + 60
+                while not (marks / "pid").exists() and command.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue((marks / "pid").exists(), "the send never started")
+                client = int((marks / "pid").read_text())
+                command.send_signal(number)
+                out = command.communicate(timeout=60)[0]
+                try:
+                    os.killpg(client, signal.SIGKILL)  # it leads its own session
+                    survived = True
+                except ProcessLookupError:
+                    survived = False
+                self.assertFalse(survived, "the send client outlived the broker")
+                result = json.loads(out)
+                self.assertEqual((result["status"], result["reason"]), ("waiting", "NO_RECORD"), result)
+
+    def test_a_kill_outside_the_send_is_reported_and_sends_nothing(self):
+        self.proposed()
+        wire = Wire()
+        wire.on["ready"] = lambda _args: os.kill(os.getpid(), signal.SIGTERM)
+        path = self.root / "grant.json"
+        path.write_text(json.dumps({
+            "schema": 1, "grant_id": "grant-int", "principal": broker.principal_name(), "campaign": "campaign",
+            "furnace_principal": PRINCIPAL, "client_checkout": str(self.root / "client"),
+            "state_dir": str(self.furnace_state), "repository": str(self.repo), "commit": self.commit,
+            "profile": "python-tests", "count": 1, "expires_at": int(time.time()) + 300}))
+        path.chmod(0o600)
+        unhandled = []
+        previous = signal.signal(signal.SIGTERM, lambda *_: unhandled.append(True))
+        self.addCleanup(signal.signal, signal.SIGTERM, previous)
+        with patch.object(furnace, "ToadRemote", lambda _op: wire):
+            code, result = broker.command(self.state, "step", path, RUN)
+        self.assertEqual((code, result, unhandled),
+                         (1, {"status": "unavailable",
+                              "reason": "local_operation_interrupted_or_unreadable"}, []))
+        self.assert_nothing_sent(wire)
+
+    def test_two_furnace_nodes_send_one_job_each(self):
+        wire = Wire()
+        with Daemon(attempt(GOOD) + [[write(GOOD, BASE, "b.py")], None]) as daemon:
+            raw = self.two_nodes(daemon.server.server_port, "b", after=["a"], furnace="python-tests")
+            self.assert_waiting(self.graph(raw=raw))
+            grant = self.grant()
+            self.assertEqual(self.step(wire, grant)["status"], "settled")
+            self.assertEqual(self.graph()["detail"]["node"], "b")
+            self.assertEqual(self.step(wire, grant)["status"], "settled")
+            view = self.graph()
+        self.assertEqual(view["status"], "review_required", view)
+        self.assertEqual((len(wire.verbs("submit")), len(wire.jobs)), (2, 2))
+        for name in ("a.py", "b.py"):
+            self.assertEqual((self.state / RUN / "artifact" / name).read_bytes(), GOOD)
+
+    def test_a_proposal_over_another_dependency_state_is_refused(self):
+        wire = Wire()
+        with Daemon(attempt(GOOD) + [[write(GOOD, BASE, "b.py")], None]) as daemon:
+            raw = self.two_nodes(daemon.server.server_port, "b", after=["a"], furnace="python-tests")
+            self.graph(raw=raw)
+            self.step(wire, self.grant())
+            self.assertEqual(self.graph()["detail"]["node"], "b")
+        key = PROPOSAL.format("b", 1)
+        record = self.checkpoint(key)
+        task = Task.parse((self.state / RUN / "manifest.json").read_bytes())
+        # b reads a.py as node a left it. Its proposal may not carry other bytes there.
+        files = {**record["files"], "a.py": WRONG.decode()}
+        tree = {**source_files(task), **{name: body.encode() for name, body in files.items()}}
+        with Journal(self.state, RUN) as journal:
+            journal.record("tamper", {}, **{key: {**record, "files": files, "tree_sha256": tree_digest(tree)}})
+        view = self.graph()
+        self.assertEqual((view["status"], view["artifact"]), ("unknown_effect", None), view)
+
+    def test_a_repair_checkpoint_never_stands_for_another_nodes_session(self):
+        wire = Wire()
+        replies = attempt(WRONG) + attempt(GOOD, WRONG) + [[write(GOOD, BASE, "b.py")], None]
+        with Daemon(replies) as daemon:
+            self.graph(raw=self.two_nodes(daemon.server.server_port, "a-2"))
+            grant = self.grant()
+            self.step(wire, grant)
+            self.assert_waiting(self.graph(), 2)
+            self.step(wire, grant)
+            view = self.graph()
+        self.assertEqual((view["status"], len(daemon.requests)), ("review_required", 6), view)
+
+    def test_a_record_and_receipt_that_agree_on_the_wrong_thing_are_refused(self):
+        for forged in ("intent", "operation_commit", "source_commit"):
+            with self.subTest(forged=forged):
+                self.fixture()
+                self.proposed()
+                wire = Wire()
+                self.step(wire, self.grant())
+                key = SETTLED.format("a", 1)
+                settled = self.checkpoint(key)
+                record_path = self.furnace_state / f"{settled['operation_id']}.json"
+                record = json.loads(record_path.read_bytes())
+                folder = self.furnace_state / "results" / settled["operation_id"]
+                if forged == "intent":
+                    record["intent_sha256"] = "0" * 64
+                elif forged == "operation_commit":
+                    settled["operation"]["commit"] = "b" * 40
+                    record["intent_sha256"] = furnace.Operation.load(settled["operation"]).intent()
+                op = furnace.Operation.load(settled["operation"])
+                if forged == "source_commit":
+                    record["source"]["commit"] = "b" * 40
+                    spec = op.spec(record["source"])
+                    work = {name: value for name, value in spec.items() if name != "job_id"}
+                    receipt = json.loads((folder / "receipt.json").read_bytes())
+                    receipt.update(source=record["source"], spec_sha256=digest(furnace.encode(spec)),
+                                   work_sha256=digest(furnace.encode(work)))
+                    (folder / "receipt.json").write_bytes(furnace.encode(receipt))
+                    settled["receipt_sha256"] = digest((folder / "receipt.json").read_bytes())
+                # The receipt checker is content: only the graph's tie to the rebuilt commit is left.
+                self.assertEqual(furnace.verify_result(op, record, folder),
+                                 (settled["status"], settled["receipt_sha256"]))
+                record_path.write_bytes(furnace.encode(record))
+                with Journal(self.state, RUN) as journal:
+                    journal.record("tamper", {}, **{key: settled})
+                view = self.graph()
+                self.assertEqual((view["status"], view["artifact"]), ("unknown_effect", None), view)
+
     def test_a_forged_receipt_is_never_accepted(self):
         for mutation in ({"source": {"commit": "b" * 40}}, {"principal": "0" * 16},
                          {"recipe": "smoke-c"}, {"spec_sha256": "0" * 64}):
@@ -480,10 +742,10 @@ class JoinedPathTests(Joined):
         path = self.root / "grant.json"
         account = broker.principal_name()
 
-        def command(*argv):
+        def command(action, *run_id):
             out = StringIO()
             with redirect_stdout(out):
-                code = cli.main(["--state-dir", str(self.state), "broker", *argv, "--grant", str(path)])
+                code = cli.main(["--state-dir", str(self.state), "broker", action, "--grant", str(path), *run_id])
             return code, json.loads(out.getvalue())
 
         fields = {"schema": 1, "grant_id": "grant-cli", "principal": account, "campaign": "campaign",
@@ -497,6 +759,12 @@ class JoinedPathTests(Joined):
         # No reviewed checkout is at that path: the pinned client is what would be used, and it is absent.
         code, result = command("step", RUN)
         self.assertEqual((code, result["status"]), (1, "blocked"), result)
+        self.assertEqual(command("cancel", RUN), (0, {"status": "settled", "job": "cancelled",
+                                                      "reason": "cancelled_before_send"}))
+        out = StringIO()
+        with redirect_stdout(out):  # the run ID may also come before the grant
+            cli.main(["--state-dir", str(self.state), "broker", "step", RUN, "--grant", str(path)])
+        self.assertEqual(json.loads(out.getvalue())["job"], "cancelled")
         self.assertEqual(command("revoke"), (0, {"status": "revoked", "grant_id": "grant-cli"}))
         path.write_text(json.dumps({**fields, "principal": "somebody-else"}))
         self.assertEqual(command("step", RUN)[1]["error"], "wrong principal for this grant")
