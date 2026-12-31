@@ -6,9 +6,12 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
+
+from unittest.mock import patch
 
 from agy_orchestrator.execution import furnace
 
@@ -102,6 +105,59 @@ class FurnaceTests(unittest.TestCase):
         self.git("add", ".")
         self.git("-c", "user.name=Furnace fixture", "-c", "user.email=fixture@invalid", "commit", "-qm", "fixture")
         return self.git("rev-parse", "HEAD").strip()
+
+    def bound_fixture(self):
+        op = furnace.Operation.load(self.config)
+        with tempfile.TemporaryDirectory() as scratch:
+            _, source = furnace.seal_source(op, Path(scratch))
+        binding = furnace.SubmissionBinding("d" * 64, source["archive_sha256"], PRINCIPAL,
+                                            int(time.time()) + 60)
+        return op, binding, FakeRemote(op)
+
+    def test_bound_archive_and_principal_are_checked_before_send(self):
+        from dataclasses import replace
+
+        op, binding, fake = self.bound_fixture()
+        with self.assertRaisesRegex(furnace.FurnaceError, "sealed_archive_mismatch"):
+            furnace.run(op, "submit", fake, binding=replace(binding, archive_sha256="a" * 64))
+        self.assertEqual(fake.calls, [])
+        with self.assertRaisesRegex(furnace.FurnaceError, "furnace_principal_changed"):
+            furnace.run(op, "submit", fake, binding=replace(binding, principal="0" * 16))
+        self.assertEqual([call[0] for call in fake.calls], ["doctor", "ready"])
+        self.assertFalse(fake.record_path.exists())
+
+    def test_bound_send_reconciles_original_id_and_refuses_binding_change(self):
+        from dataclasses import replace
+
+        op, binding, fake = self.bound_fixture()
+        fake.disconnected = True
+        sent = furnace.run(op, "submit", fake, binding=binding)
+        self.assertEqual(sent["status"], "unknown_effect")
+        self.assertEqual(sent["handoff_sha256"], binding.handoff_sha256)
+        fake.state = "SUCCEEDED"
+        for mismatched in (None, replace(binding, handoff_sha256="b" * 64)):
+            with self.assertRaisesRegex(furnace.FurnaceError, "operation_handoff_changed"):
+                furnace.run(op, "collect", fake, binding=mismatched)
+        self.assertEqual(furnace.run(op, "collect", fake, binding=binding)["status"],
+                         "collected_review_required")
+        self.assertEqual([call[0] for call in fake.calls].count("submit"), 1)
+        self.assertEqual([call[0] for call in fake.calls].count("collect"), 1)
+
+    def test_bound_grant_that_expires_after_intent_does_not_send(self):
+        op, binding, fake = self.bound_fixture()
+        clock = [binding.expires_at - 1]
+        save_record = furnace.save_record
+
+        def expire_after_intent(path, record):
+            save_record(path, record)
+            clock[0] = binding.expires_at
+
+        with (patch.object(furnace, "save_record", side_effect=expire_after_intent),
+              patch.object(furnace.time, "time", side_effect=lambda: clock[0])):
+            result = furnace.run(op, "submit", fake, binding=binding)
+        self.assertEqual(result["reason"], "handoff_expired_before_send")
+        self.assertNotIn("submit", [call[0] for call in fake.calls])
+        self.assertEqual(furnace.decode(fake.record_path.read_bytes())["status"], "blocked")
 
     def test_exact_named_commit_is_sent_once_and_checked_collection_survives_restart(self):
         op = furnace.Operation.load(self.config)
@@ -273,11 +329,16 @@ class FurnaceTests(unittest.TestCase):
                     calls.extend(sent)
                     return code, (stdout + stderr).encode()
 
-                sent = furnace.run(op, "submit", client)
+                with tempfile.TemporaryDirectory() as scratch:
+                    _, source = furnace.seal_source(op, Path(scratch))
+                binding = furnace.SubmissionBinding("d" * 64, source["archive_sha256"], self.ALICE,
+                                                    int(time.time()) + 90)
+                sent = furnace.run(op, "submit", client, binding=binding)
                 self.assertEqual(sent["status"], "unknown_effect")
                 self.assertEqual(self.job(JOB_ID)["spec"], op.spec(sent["source"]))
                 self.settle(JOB_ID, "SUCCEEDED")
-                self.assertEqual(furnace.run(op, "collect", client)["status"], "collected_review_required")
+                self.assertEqual(furnace.run(op, "collect", client, binding=binding)["status"],
+                                 "collected_review_required")
                 self.assertEqual(calls.count("submit"), 1)
                 self.assertEqual(calls.count("collect"), 1)
                 self.assertNotIn("purge", calls)

@@ -14,6 +14,7 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+import time
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -136,6 +137,21 @@ class Operation:
     def spec(self, source: dict) -> dict:
         return {"schema": 1, "job_id": self.job_id, "recipe": self.recipe, "params": dict(self.params),
                 "source": source, "wall_seconds": self.wall_seconds}
+
+
+@dataclass(frozen=True)
+class SubmissionBinding:
+    """Pins from the independent broker's prepared operation."""
+
+    handoff_sha256: str
+    archive_sha256: str
+    principal: str
+    expires_at: int
+
+    def __post_init__(self) -> None:
+        require(hex_value(self.handoff_sha256, 64) and hex_value(self.archive_sha256, 64)
+                and hex_value(self.principal, 16) and type(self.expires_at) is int
+                and self.expires_at > 0, "invalid_submission_binding")
 
 
 def private_directory(path: Path) -> None:
@@ -295,7 +311,7 @@ class ToadRemote:
             return code, data
 
 
-def preflight(client) -> str:
+def scoped_principal(client) -> str:
     code, data = client(("doctor",))
     require(code == 0, "doctor_refused", client_failure(code))
     doctor = decode(data)
@@ -304,9 +320,14 @@ def preflight(client) -> str:
             and hex_value(caller.get("principal"), 16) and doctor.get("enforce") is True,
             "job_only_ownership_required")
     require(doctor.get("catalog_sha256") == CATALOG_SHA256, "server_catalog_mismatch")
+    return caller["principal"]
+
+
+def preflight(client) -> str:
+    principal = scoped_principal(client)
     code, data = client(("ready", "--for", "catalog"))
     require(code == 0 and b"ANSWER  YES  for catalog" in data.splitlines(), "catalog_unready", client_failure(code))
-    return caller["principal"]
+    return principal
 
 
 def client_failure(code: int) -> str:
@@ -400,7 +421,7 @@ def verify_result(op: Operation, record: dict, folder: Path) -> tuple[str, str]:
     return status, hashlib.sha256(data).hexdigest()
 
 
-def run(op: Operation, action: str, client=None) -> dict:
+def run(op: Operation, action: str, client=None, *, binding: SubmissionBinding | None = None) -> dict:
     require(action in ("preflight", "submit", "status", "collect", "cancel"), "unsupported_action")
     private_directory(op.state_dir)
     lock = os.open(op.state_dir / ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
@@ -416,6 +437,11 @@ def run(op: Operation, action: str, client=None) -> dict:
             record = None
         if record is not None:
             require(record.get("intent_sha256") == op.intent(), "operation_pin_changed")
+            require(record.get("handoff_sha256") == (binding.handoff_sha256 if binding else None),
+                    "operation_handoff_changed")
+            if binding is not None:
+                require(record["source"]["archive_sha256"] == binding.archive_sha256
+                        and record["principal"] == binding.principal, "saved_binding_mismatch")
 
         def store(**updates) -> dict:
             result = {**record, **updates}
@@ -423,20 +449,33 @@ def run(op: Operation, action: str, client=None) -> dict:
             return result
 
         if action == "preflight":
-            preflight(client or ToadRemote(op))
+            principal = preflight(client or ToadRemote(op))
+            if binding is not None:
+                require(principal == binding.principal, "furnace_principal_changed")
             return {"status": "ready", "job_id": op.job_id}
         if action == "submit":
+            if binding is not None:
+                require(time.time() < binding.expires_at, "handoff_expired_before_send")
             require(record is None, "existing_intent_resume_with_status", "unknown_effect")
             with tempfile.TemporaryDirectory(prefix="seal-", dir=op.state_dir) as scratch:
                 repo, source = seal_source(op, Path(scratch))
+                if binding is not None:
+                    require(source["archive_sha256"] == binding.archive_sha256, "sealed_archive_mismatch")
                 client = client or ToadRemote(op)
                 principal = preflight(client)
+                if binding is not None:
+                    require(principal == binding.principal, "furnace_principal_changed")
+                    require(time.time() < binding.expires_at, "handoff_expired_before_send")
                 record = {"schema": 1, "job_id": op.job_id, "intent_sha256": op.intent(), "source": source,
                           "principal": principal, "status": "unknown_effect", "reason": "send_intent_persisted"}
+                if binding is not None:
+                    record["handoff_sha256"] = binding.handoff_sha256
                 save_record(state_file, record)
                 parameters = tuple(part for pair in op.params for part in ("--param", "=".join(pair)))
                 args = ("submit", op.recipe, "--repo", str(repo), "--job-id", op.job_id,
                         "--wall", str(op.wall_seconds), *parameters)
+                if binding is not None and time.time() >= binding.expires_at:
+                    return store(status="blocked", reason="handoff_expired_before_send")
                 try:
                     status, reason = remote_state(client, args, op.job_id)
                 except (OSError, FurnaceError, subprocess.SubprocessError, KeyboardInterrupt):
@@ -449,7 +488,11 @@ def run(op: Operation, action: str, client=None) -> dict:
         if os.path.lexists(folder):
             return recheck(op, record, folder, store)
         client = client or ToadRemote(op)
+        if binding is not None:
+            require(scoped_principal(client) == binding.principal, "furnace_principal_changed")
         if action in ("status", "cancel"):
+            if action == "cancel" and binding is not None:
+                require(time.time() < binding.expires_at, "handoff_expired_before_cancel")
             status, reason = remote_state(client, (action, op.job_id), op.job_id)
             return store(status=status, reason=reason)
         status, reason = remote_state(client, ("status", op.job_id), op.job_id)

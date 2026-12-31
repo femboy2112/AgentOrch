@@ -13,6 +13,7 @@ from agy_orchestrator.execution.furnace_handoff import (
     Grant,
     operation_id,
     prepare_handoff,
+    submission_binding,
 )
 
 
@@ -35,7 +36,7 @@ class HandoffTests(unittest.TestCase):
             "wall_seconds": 60,
             "required_outputs": [],
         })
-        self.grant = Grant(op, "campaign", "task", "verify", 1, "owner", "fixture", "c" * 64,
+        self.grant = Grant(op, "campaign", "task", "verify", 1, "owner", "a" * 16, "fixture", "c" * 64,
                            "d" * 64, 10)
         self.path = self.state / "handoffs" / f"{op.job_id}.json"
 
@@ -79,6 +80,15 @@ class HandoffTests(unittest.TestCase):
         with self.assertRaisesRegex(furnace.FurnaceError, "wrong_handoff_principal"):
             self.prepare(principal="co-tenant")
         self.assertEqual(furnace.decode(self.path.read_bytes()), first)
+
+    def test_adapter_binding_comes_from_the_approved_record(self):
+        binding = submission_binding(furnace.encode(self.grant.proposal_fields()), self.grant,
+                                     principal="owner", now=9)
+        self.assertEqual(binding.principal, self.grant.furnace_principal)
+        self.assertEqual(binding.archive_sha256, self.grant.source_sha256)
+        self.assertEqual(binding.expires_at, self.grant.expires_at)
+        self.assertEqual(binding.handoff_sha256,
+                         furnace.decode(self.path.read_bytes())["proposal_sha256"])
 
     def test_cannot_bind_a_new_id_to_the_same_attempt(self):
         operation = replace(self.grant.operation, job_id="0" * 32)

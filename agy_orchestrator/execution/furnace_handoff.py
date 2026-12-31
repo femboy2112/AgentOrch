@@ -13,6 +13,7 @@ from .furnace import (
     TOADSTOOL_COMMIT,
     FurnaceError,
     Operation,
+    SubmissionBinding,
     decode,
     encode,
     file_bytes,
@@ -53,6 +54,7 @@ class Grant:
     node: str
     attempt: int
     principal: str
+    furnace_principal: str
     repository_id: str
     source_sha256: str
     verifier_sha256: str
@@ -67,6 +69,7 @@ class Grant:
         require(self.operation.job_id == operation_id(
             self.principal, self.campaign, self.task, self.node, self.attempt,
         ), "operation_id_does_not_match_attempt")
+        require(hex_value(self.furnace_principal, 16), "invalid_furnace_principal")
         require(hex_value(self.source_sha256, 64) and hex_value(self.verifier_sha256, 64),
                 "invalid_handoff_digest")
 
@@ -96,6 +99,7 @@ class Grant:
             "grant_sha256": digest({
                 "scope": scope,
                 "principal": self.principal,
+                "furnace_principal": self.furnace_principal,
                 "expires_at": self.expires_at,
                 "operation_pin": op.intent(),
             }),
@@ -139,3 +143,10 @@ def prepare_handoff(raw: bytes, grant: Grant, *, principal: str, now: int) -> di
         else:
             require(saved == encode(record), "handoff_identity_collision")
     return record
+
+
+def submission_binding(raw: bytes, grant: Grant, *, principal: str, now: int) -> SubmissionBinding:
+    """Recheck an operator grant and return the exact adapter's independent pins."""
+    prepared = prepare_handoff(raw, grant, principal=principal, now=now)
+    return SubmissionBinding(prepared["proposal_sha256"], grant.source_sha256,
+                             grant.furnace_principal, grant.expires_at)

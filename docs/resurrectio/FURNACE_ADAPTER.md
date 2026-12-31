@@ -65,7 +65,13 @@ An exact repeat reads back the original prepared record. A conflicting binding f
 is refused. Malformed, mismatched and expired proposals leave no prepared record. The offline check is
 `python3 -B -m unittest discover -s tests -p test_furnace_handoff.py -v`.
 
-The handoff is an inert spool entry. It does not submit a job, confer authority or verify any effect. The
-separate broker must recheck current grant/revocation and the actual sealed archive before a send, link
-the operator adapter's durable original ID, and reconcile its receipt, independent verifier and confirmed
-NAS custody before recording acceptance.
+The handoff is an inert spool entry. The separate broker calls `submission_binding` following an
+independent authorization check and passes the returned pins to the existing operator adapter. Before
+send the adapter checks the bytes of the sealed archive, actual job-only identity and expiry. The original
+intent records the handoff digest, and reconciliation refuses changed pins and never resends an existing
+intent. A bound status, collect or cancel checks the remote job-only identity before contacting the job.
+A restored local receipt remains verifiable from the immutable intent without remote access.
+
+The broker is still operator-mediated. There is no model-facing submit route. Collection remains
+`collected_review_required` until a separate verifier and NAS custody check attach their evidence. The
+live restricted-key and NAS qualification is separate from the local pipe fixture.
