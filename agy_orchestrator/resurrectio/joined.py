@@ -149,7 +149,7 @@ def run_furnace_node(run, task, scope, node, merged, initial, sandbox, deadline,
         key = PROPOSAL.format(node.id, attempt)
         record = run.journal.get(key)
         if record is None:
-            suffix = "" if attempt == 1 else f"-{attempt}"
+            suffix = "" if attempt == 1 else f":{attempt}"  # no node ID holds a colon
             worked = f"graph-worked-{node.id}{suffix}"
             if not run.journal.get(worked):
                 Router(run.journal, scope, name, 0).recover()
@@ -171,7 +171,7 @@ def run_furnace_node(run, task, scope, node, merged, initial, sandbox, deadline,
                                 "tree_sha256": record["tree_sha256"]},
                                **{key: record, PENDING: {"node": node.id, "attempt": attempt}})
         tree = checked_tree(task, node, record, base)
-        if any(tree.get(path) != merged.get(path) for path in task.paths - scope.paths):
+        if any(tree.get(path) != merged.get(path) for path in task.paths - node.writes):
             raise Uncertain("furnace proposal was made over another dependency state")
         previous = {path: tree[path] for path in scope.paths if path in tree}
         settlement = run.journal.get(SETTLED.format(node.id, attempt))
