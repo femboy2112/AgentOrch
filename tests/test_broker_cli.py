@@ -8,10 +8,15 @@ the same args it would have today.
 """
 from __future__ import annotations
 
+import asyncio
+import inspect
+
 import pytest
 
 from harness import cli
-from harness.dispatch import DispatchResult
+from harness.broker import Broker
+from harness.dispatch import DispatchResult, dispatch_async
+from harness.job_queue import JobQueue
 
 
 def _result(**over) -> DispatchResult:
@@ -280,6 +285,35 @@ def test_do_detach_prints_job_id_and_returns(monkeypatch, capsys):
     assert rc == 0
     out = capsys.readouterr().out
     assert "JOB-XYZ" in out
+
+
+def test_queued_do_job_reaches_dispatch_async(monkeypatch, tmp_path):
+    """The CLI sends the instruction beside the kwargs. The broker has to pass
+    both on, in a shape the real dispatch_async accepts."""
+    path = tmp_path / "queue.json"
+    monkeypatch.setattr(cli.broker_client, "is_running", lambda *a, **k: True)
+    monkeypatch.setattr(
+        cli.broker_client, "submit",
+        lambda instruction, kwargs, pools: JobQueue(path).submit(instruction, kwargs, pools).id)
+    assert cli.main(["do", "hello world", "--queue", "--detach"]) == 0
+
+    queue = JobQueue(path)
+    queue.load()
+    calls = []
+
+    async def like_dispatch_async(*args, **kwargs):
+        bound = inspect.signature(dispatch_async).bind(*args, **kwargs)
+        calls.append(bound.arguments["instruction"])
+        return {"success": True}
+
+    async def run():
+        broker = Broker(queue, dispatch_fn=like_dispatch_async)
+        await broker._launch(queue.oldest_queued())
+        await asyncio.gather(*broker._running_tasks)
+
+    asyncio.run(run())
+    assert calls == ["hello world"]
+    assert [j["status"] for j in queue.snapshot()] == ["done"]
 
 
 def test_do_detach_incompatible_with_direct(monkeypatch):

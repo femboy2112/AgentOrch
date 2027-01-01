@@ -261,6 +261,8 @@ class Broker:
         try:
             try:
                 kwargs = dict(job.kwargs)
+                # The submitter sends the instruction beside the kwargs.
+                kwargs.setdefault("instruction", job.instruction)
                 # A job saved by an older build still carries the Telegram keys.
                 asked = [kwargs.pop(k, None) for k in ("telegram_enabled", "telegram_verbosity")]
                 if any(asked):

@@ -79,8 +79,8 @@ def test_job_saved_with_telegram_keys_still_runs(tmp_path, caplog, saved, lines)
     queue.load()
     calls = []
 
-    async def dispatch_without_telegram(*, mode):  # a leftover key is a TypeError
-        calls.append(mode)
+    async def dispatch_without_telegram(instruction, *, mode):  # a leftover key is a TypeError
+        calls.append((instruction, mode))
         return {"success": True}
 
     async def run():
@@ -90,6 +90,6 @@ def test_job_saved_with_telegram_keys_still_runs(tmp_path, caplog, saved, lines)
             await asyncio.gather(*broker._running_tasks)
 
     asyncio.run(run())
-    assert calls == ["direct"]
+    assert calls == [("task", "direct")]
     assert [j["status"] for j in json.loads(path.read_text())["jobs"]] == ["done"]
     assert [r.getMessage() for r in caplog.records].count(TELEGRAM_REMOVED) == lines
