@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 from agy_orchestrator.core.agent import WATCHDOG_MARKER, AgentInstance
+from agy_orchestrator.core.agents.ollama_worker import KEY_VARIABLE
 from agy_orchestrator.core.calibration import append_live_row
 from agy_orchestrator.execution.graph_plan import (
     ChainPlan,
@@ -1708,6 +1709,9 @@ async def dispatch_async(
     AgentOrch. The ``runs/<id>/`` artifacts always live under AgentOrch
     (they're orchestrator-internal logs, not user data).
     """
+    # Here too, for callers that pass no command line of ours (`uvicorn dashboard.server:app`, a direct import):
+    # no worker, verifier or hook uses this key, so none inherits it.
+    os.environ.pop(KEY_VARIABLE, None)
     ollama_bootstrap = roles.ollama_only()
     generator_chain = generator_chain or (["ollama"] if ollama_bootstrap else list(roles.GENERATOR_CHAIN))
     critic_chain = critic_chain or (["ollama"] if ollama_bootstrap else list(roles.CRITIC_CHAIN))

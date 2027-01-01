@@ -342,7 +342,8 @@ def seal_source(op: Operation, work: Path) -> tuple[Path, dict]:
 
 def client_digest(checkout: Path) -> str:
     """One digest over the name and bytes of every file in the client's folder. Git's status can be told to
-    overlook a changed file and does not name an ignored one. Python's own __pycache__ is left out."""
+    overlook a changed file and does not name an ignored one. Python's own __pycache__ is left out: the
+    client is started so that it reads none (ToadRemote)."""
     root = checkout / CLIENT_FILES
     files = {}
     for current, folders, names in os.walk(root, followlinks=False):
@@ -364,8 +365,13 @@ class ToadRemote:
                 and not git(op.client_checkout, "status", "--porcelain", "--untracked-files=all"),
                 "reviewed_toadstool_checkout_required")
         require(client_digest(op.client_checkout) == CLIENT_PIN.files_sha256, "reviewed_client_files_changed")
+        # -B stops Python writing bytecode, not reading it: a planted __pycache__ beside the reviewed files would run
+        # in their place. This folder is looked in instead. Nothing makes it, so there is no bytecode to find.
+        bytecode = op.state_dir / "no-bytecode"
+        require(not os.path.lexists(bytecode), "client_bytecode_folder_present")
         ssh = Path.home() / ".ssh"
-        self.command = ("/usr/bin/python3", "-IB", str(op.client_checkout / CLIENT_FILES / "toad-remote"),
+        self.command = ("/usr/bin/python3", "-IB", "-X", f"pycache_prefix={bytecode}",
+                        str(op.client_checkout / CLIENT_FILES / "toad-remote"),
                         "--key", str(ssh / "toadstool-furnace/id_ed25519"),
                         "--known-hosts", str(ssh / "toadstool-r420/pinned_hosts"))
         self.cwd = op.client_checkout

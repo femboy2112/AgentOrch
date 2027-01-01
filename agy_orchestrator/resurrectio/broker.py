@@ -27,6 +27,7 @@ from agy_orchestrator.execution.furnace_handoff import (
 
 from .joined import (
     INTENT,
+    MAX_ATTEMPTS,
     PENDING,
     PROFILES,
     PROPOSAL,
@@ -245,20 +246,36 @@ class _LastCheck:
         return reply
 
 
-def _sent(intent: dict) -> bool:
-    """The adapter writes this record before it launches a send, so without it nothing was sent. That holds only
-    in the folder that counted the operation, which was done before the intent: an emptied, moved or unmounted
-    one says nothing."""
-    op = furnace.Operation.load(intent["operation"])
-    if os.path.lexists(op.state_dir / f"{op.job_id}.json"):
-        return True
-    ledger = op.state_dir / "grants" / f"{intent['grant_id']}.json"
+def _require_counted(state_dir: Path, intent: dict) -> None:
+    """The grant counts an operation before the journal records it. So a folder whose count lacks a recorded one
+    is not the folder that counted it, or not all of it: emptied, moved or unmounted. It says nothing of what was
+    sent, counted or revoked."""
+    ledger = state_dir / "grants" / f"{intent['grant_id']}.json"
     try:
-        counted = op.job_id in furnace.decode(furnace.file_bytes(ledger, furnace.MAX_JSON))["used"]
+        counted = intent["operation"]["job_id"] in furnace.decode(furnace.file_bytes(ledger, furnace.MAX_JSON))["used"]
     except FileNotFoundError:
         counted = False
     if not counted:
-        raise Uncertain("the grant state does not hold this operation: is its disk mounted? It may have been sent")
+        raise Uncertain("the grant state does not hold an operation this run recorded: is its disk mounted? "
+                        "It may have been sent")
+
+
+def _require_whole_state(journal, grant: JobGrant, task) -> None:
+    """Before a send: every operation this run recorded under this grant, not only the one in hand."""
+    for node in task.graph:
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            intent = journal.get(INTENT.format(node.id, attempt))
+            if intent is not None and intent["grant_id"] == grant.grant_id:
+                _require_counted(grant.state_dir, intent)
+
+
+def _sent(intent: dict) -> bool:
+    """The adapter writes this record before it launches a send, so without it nothing was sent. That holds only
+    in the folder that counted the operation."""
+    op = furnace.Operation.load(intent["operation"])
+    if os.path.lexists(op.state_dir / f"{op.job_id}.json"):
+        return True
+    _require_counted(op.state_dir, intent)
     return False
 
 
@@ -308,6 +325,7 @@ def step(state: Path, run_id: str, grant: JobGrant, *, principal: str, client=No
             client = client or furnace.ToadRemote(handoff.operation)
             return _reconcile(journal, node.id, attempt, intent, client,
                               recover_binding(handoff, principal=principal))
+        _require_whole_state(journal, grant, task)
         _may_send(journal, grant)
         # A client that cannot send is refused before anything is counted or recorded for it.
         client = client or furnace.ToadRemote(grant)
