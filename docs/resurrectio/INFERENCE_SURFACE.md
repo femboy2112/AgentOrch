@@ -16,7 +16,7 @@ do not call inference.
 | `harness serve`, broker and job queue | Legacy broker forwards queued calls to `dispatch_async`. Bootstrap CLI refuses broker commands. The strict CLI uses its own durable journal and admission. |
 | Historical dashboard | The dispatch POST delegates to legacy `dispatch`. Read endpoints expose legacy artifacts/events. The strict runtime exposes status and optional structured events via its own CLI. |
 | `harness spec` and programmatic spec | Legacy architect/critic orchestration uses the role factory, including the bootstrap chain gate. The strict task manifest is a different, operator-authored input contract. |
-| `harness ask`, `chat`, passthrough and Telegram | Historical CLI parses legacy provider chains and the passthrough runner uses the historical role factory. Bootstrap CLI rejects these commands. No corresponding strict actuator. |
+| `harness ask`, `chat` and passthrough | Historical CLI parses legacy provider chains and the passthrough runner uses the historical role factory. Bootstrap CLI rejects these commands. No corresponding strict actuator. |
 | Standalone `agy-orchestrator` and computer-use adapters | Historical standalone CLI can start multiple provider-specific agents and refuses execution under the bootstrap environment flag. Computer-use also has its own legacy reasoner. Neither is an isolated runtime route. |
 | Model sweep, historical calibration and benchmark scripts | Developer entry points. `model_sweep.py` instantiates legacy provider CLIs directly. The historical mock benchmark swaps factory classes. Strict protocol and replay tests instead use real HTTP with a scripted loopback peer. |
 

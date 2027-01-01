@@ -11,7 +11,7 @@ AgentOrch exposes two command-line entrypoints:
   harness's snapshot/capture/role machinery.
 
 Environment variables referenced below (e.g. `AGY_NOTIFY`, `AGY_WATCHDOG_SCALE`,
-`AGY_MAX_PARALLEL_NODES`, `TELEGRAM_BOT_KEY`) are documented in
+`AGY_MAX_PARALLEL_NODES`) are documented in
 [configuration.md](configuration.md); this page lists only the flags and their
 defaults.
 
@@ -20,8 +20,13 @@ defaults.
 validation (e.g. `--fresh`/`--resume`, `--plan`/`--plan-graph`,
 `--plan-only`+`--plan`, `--detach`+`--direct`) returns `1`. Argparse-level errors
 exit with code `2` — this covers unknown or wrongly-typed arguments and the
-argparse mutually-exclusive pairs `--queue`/`--direct` and
-`--telegram`/`--no-telegram`.
+argparse mutually-exclusive pair `--queue`/`--direct`.
+
+Telegram support was removed. On `do`, `spec` and `ask`, the old options that
+asked for it (`--telegram`, `--telegram-verbosity`, and `--telegram-chat` on
+`ask`) print one line saying so and exit `2`; `--no-telegram` is accepted and
+changes nothing. Leftover `TELEGRAM_BOT_KEY` / `AGY_TELEGRAM_*` variables are
+ignored.
 
 `python -m agy_orchestrator` always exits `0` on completion: `main()` returns
 `None` and is invoked without `SystemExit`, so a workflow that fails or does not
@@ -158,13 +163,6 @@ non-linear deps requires `--mode master`.
 | `--notify` | `URL\|CMD` | `None` | Best-effort notification on lifecycle/anomaly events. An `http(s)://` value is POSTed a JSON payload; anything else runs as a shell command (payload on stdin + `AGY_NOTIFY_*` env). Env: `AGY_NOTIFY`. |
 | `--notify-cmd` | `CMD` | `None` | Shell-command form of `--notify`; runs on the same events. |
 | `--heartbeat-interval` | `SEC` (float) | `None` | Seconds between run-level `heartbeat` events in `events.jsonl`. Default 30 (env `AGY_HEARTBEAT_SECONDS`); `0` disables. |
-
-### Telegram build-progress bot
-
-| Flag | Choices | Default | Meaning |
-|---|---|---|---|
-| `--telegram` / `--no-telegram` | flag (mutually exclusive) | auto | Force-enable / force-disable Telegram notifications. Auto-on when `TELEGRAM_BOT_KEY` is set AND the whitelist (`AGY_TELEGRAM_USERS`) is non-empty; `--telegram` warns and stays off if either is missing. |
-| `--telegram-verbosity` | `quiet`,`normal`,`verbose`,`debug` | `None` | Message verbosity (default env `AGY_TELEGRAM_VERBOSITY` else `normal`). |
 
 ### Effort / model overrides
 
@@ -322,7 +320,6 @@ python -m harness ask "PROMPT" [flags]
 | `--no-fallback` | off | Disable provider/model fallback wrapping. |
 | `--no-capture` | off | Skip the lightweight `runs/<id>/` ask record (default: capture a minimal `meta.json`). |
 | `--out-dir PATH` | repo root | Worker cwd. |
-| `--telegram` + `--telegram-chat ID` | off | Deliver the final reply to a Telegram chat (used by the bot's `/ask`/`/chat`). |
 
 **Sessions** are hybrid: claude/grok resume natively (warm server-side context via
 their `--resume <id>`); codex/agy have no native resume, so prior turns are replayed
@@ -400,15 +397,7 @@ aliases of the architect flags.
 | `--watchdog-scale` | float | `None` | Multiply the streaming-watchdog stall/byte budgets for heavy tiers (env `AGY_WATCHDOG_SCALE`). |
 | `--watchdog-max-bytes` | int | `None` | Absolute verbose BYTE budget; must be `> 0` (issue #83/#89; env `AGY_WATCHDOG_MAX_BYTES`). Use this when a read-heavy architect (large `-c` reference list) is being SIGKILLed by the verbose watchdog and silently demoted to a fallback. |
 
-**Telegram (parity with `do`).** Auto-on when `TELEGRAM_BOT_KEY` is set **and** the whitelist is
-non-empty; a spec run streams the same run-start/iteration/finish messages as a dispatch.
-
-| Flag | Type | Default | Meaning |
-|---|---|---|---|
-| `--telegram` / `--no-telegram` | tri-state | auto | Force-enable / disable Telegram notifications for this spec run. |
-| `--telegram-verbosity` | `quiet\|normal\|verbose\|debug` | env / `normal` | Telegram message verbosity. |
-
-**Authored-by surfacing (#89).** The finish output (and the Telegram finish card) names the worker
+**Authored-by surfacing (#89).** The finish output names the worker
 that actually authored the doc. If a read-heavy lead architect is SIGKILLed by the verbose
 byte-budget watchdog (or hit a usage wall) and the chain fell back, the line is flagged
 `⚠ lead demoted` and a `WARNING` naming `--watchdog-scale` / `--watchdog-max-bytes` is logged — so a

@@ -9,10 +9,10 @@ AgentOrch runs from your workstation and delegates implementation to existing wo
 ### CLI entrypoints
 - `python -m harness <cmd>` — operator layer (primary interface).
   - `do "INSTRUCTION"` — dispatch one instruction (see modes below).
-  - `ask "PROMPT" [--provider chain] [--session NAME]` — lightweight passthrough: one prompt to a worker model, reply printed (multi-turn sessions, fallback chain, optional Telegram delivery). No verifier/snapshot/reconcile.
+  - `ask "PROMPT" [--provider chain] [--session NAME]` — lightweight passthrough: one prompt to a worker model, reply printed (multi-turn sessions, fallback chain). No verifier/snapshot/reconcile.
   - `chat [--session NAME] [--provider chain]` — interactive passthrough REPL (one stdin line per turn; `/exit`, `/reset`).
   - `sessions list|show NAME|rm NAME` — manage passthrough chat sessions (stored under `runs/.sessions/`).
-  - `spec GOAL [-c CONSTRAINT ...]` — FloodSpec: goal+constraints -> design doc. Accepts the same effort/model overrides as `do` (`--effort-profile`, `--architect-effort`/`--gen-effort`, `--critic-effort`, `--architect-model`, `--watchdog-scale`, `--watchdog-max-bytes`), Telegram flags (`--telegram`/`--no-telegram`), and surfaces which worker authored (flags a watchdog-demoted lead).
+  - `spec GOAL [-c CONSTRAINT ...]` — FloodSpec: goal+constraints -> design doc. Accepts the same effort/model overrides as `do` (`--effort-profile`, `--architect-effort`/`--gen-effort`, `--critic-effort`, `--architect-model`, `--watchdog-scale`, `--watchdog-max-bytes`) and surfaces which worker authored (flags a watchdog-demoted lead).
   - `runs [--limit N]` — list recent runs (default 20).
   - `show RUN_ID` — print a run's diff + metadata.
   - `pr RUN_ID` — show a `--git-pr` run's branch/PR session + commits.
@@ -91,18 +91,14 @@ python -m harness do "INSTRUCTION" --mode <mode> \
 | `AGY_RECONCILE` | toggle reconciliation station |
 | `AGY_RECONCILE_MOCK_CHECK` | `0` disables reconcile's mock-hides-implementation flag (#86: load-bearing symbol only mock-covered, never really exercised) |
 | `AGY_RECONCILE_MOCK_STRICT` | `1` makes a mock-hidden finding hard-FAIL under the `fail` disposition (default: flag only) |
-| `AGY_PASSTHROUGH_PROVIDER` | default provider for the Telegram `/ask`/`/chat` passthrough commands (codex/agy/grok/claude; default codex) |
 | `AGY_VERIFIER_MEM_MAX` | verifier memory cap (systemd-scope) |
 | `AGY_STREAM` | worker stream mode |
-| `TELEGRAM_BOT_KEY` | Telegram bot token (env only, never committed) |
-| `AGY_TELEGRAM_USERS` | Telegram whitelist (outside repo) |
 | `AGY_BENCH_MOCK` | `1` swaps real workers for hermetic MockAgent |
 
 ## Docs
 - [CLI reference](docs/reference/cli.md): full `harness`/`agy_orchestrator` flags and subcommands.
 - [Python API](docs/reference/python-api.md): workflow classes, verifier, fallback agent.
 - [Configuration](docs/reference/configuration.md): env vars, chains, effort/model overrides.
-- [Telegram commands](docs/reference/telegram-commands.md): bot command surface and verbosity.
 - [AGENTS.md](AGENTS.md): integrating AgentOrch as a callable tool; worker rules.
 - [CLAUDE.md](CLAUDE.md): operator/maintainer guide, runtime rules, architecture.
 - [README.md](README.md): high-level overview, quick start, workflow table.

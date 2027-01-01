@@ -3,7 +3,7 @@
 Runtime tuning for AgentOrch is done with environment variables. Most behavior is
 controlled by CLI flags on `python -m harness do` (see the README); the variables
 below cover the lower-level knobs — worker watchdogs, transport retry, resource
-caps, the Telegram bot, calibration, and computer-use testing.
+caps, calibration, and computer-use testing.
 
 Conventions used in this document:
 
@@ -14,11 +14,6 @@ Conventions used in this document:
   semantics can be re-verified against source.
 - Booleans note the exact truthy/falsy tokens the code accepts; they are not all
   identical.
-
-> Secrets: never commit `TELEGRAM_BOT_KEY` or print its value. The Telegram
-> whitelist and state files (`AGY_TELEGRAM_USERS`, `AGY_TELEGRAM_STATE`) live
-> **outside the repository** by default (`/home/leah/tgbot/data/…`) and must stay
-> outside it — they hold user IDs and bot state, not repo data.
 
 ---
 
@@ -121,22 +116,6 @@ windows and decays during sustained clean output (see the inline design notes in
 
 ---
 
-## Telegram
-
-The bot token comes from the environment; the whitelist and persisted state live
-**outside the repo**. Never commit the key or the state/users files.
-
-| Variable | Reads at | Controls | Default | Values |
-|---|---|---|---|---|
-| `TELEGRAM_BOT_KEY` | `harness/telegram.py:121` | Bot API token (secret — do not print or commit). | unset → bot disabled | Telegram bot token string. |
-| `AGY_TELEGRAM_USERS` | `harness/telegram.py:291` | Path to the whitelist of allowed user IDs. **Keep outside the repo.** | `/home/leah/tgbot/data/users.json` | Filesystem path. |
-| `AGY_TELEGRAM_STATE` | `harness/telegram.py:1526` | Path to persisted bot state (verbosity, etc.). **Keep outside the repo.** | `/home/leah/tgbot/data/bot_state.json` | Filesystem path. |
-| `AGY_TELEGRAM_STATE_TTL` | `harness/telegram.py:1017` | Seconds the persisted-state cache is trusted before re-reading from disk. | `1.0` | Float seconds. |
-| `AGY_TELEGRAM_VERBOSITY` | `harness/telegram.py:1516` | Default notification verbosity (a CLI/state setting overrides at runtime). | `normal` | One of `quiet`, `normal`, `verbose`, `debug` (normalized). |
-| `AGY_TELEGRAM_LIVE_STALE_S` | `harness/telegram_bot.py:215` | Age after which a run's `events.jsonl` is treated as stale (run no longer live). | `1800` (30 min) | Float seconds; `0` = off. |
-
----
-
 ## Verification
 
 | Variable | Reads at | Controls | Default | Values |
@@ -186,7 +165,6 @@ traffic. Default paths are under `/tmp` and can be redirected.
 | `AGY_NOTIFY` | `harness/cli.py:494` | Default notify target when `--notify` is not passed. | unset (no notify) | Notify target string (overridden by `--notify`). |
 | `AGY_MISSION_CRITICAL_RUN_STALL` | `harness/dispatch.py:367` | Overrides the mission-critical run-level stall backstop. Only consulted when `--mission-critical` is set and `--run-stall-abort` is unspecified. | `1800.0` (`MISSION_CRITICAL_RUN_STALL_DEFAULT`) | Float seconds; `<=0` disables the backstop; malformed → default. |
 | `AGY_BROKER_POOL_WAIT` | `harness/broker.py:60` | Anti-deadlock wait for a worker slot in the broker pool (explicit arg > env > default). | `5.0` | Float seconds (clamped `>=0`); non-numeric → warn + default. |
-| `AGY_PASSTHROUGH_PROVIDER` | `harness/telegram_bot.py` | Default provider for the Telegram `/ask`/`/chat` passthrough commands when no `--provider` is given. | `codex` | One of `codex`/`agy`/`grok`/`claude`; an unknown value falls back to `codex`. |
 
 ---
 

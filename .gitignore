@@ -55,9 +55,8 @@ runs/
 !.github/workflows/secret-scan.yml
 !scripts/secret_scan.sh
 
-# Telegram bot — never track bot state, persisted prefs, token, or user data.
-# The whitelist + state files live OUTSIDE the repo by default; these patterns
-# are a defensive backstop so nothing telegram-related can ever be committed.
+# Telegram support was removed. Keep these so bot state, prefs or user data left
+# over from it can never be committed.
 bot_state.json
 *.bot_state.json
 .telegram_state.json

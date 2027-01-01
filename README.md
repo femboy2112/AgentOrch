@@ -163,7 +163,6 @@ Reference (source-checked, in [`docs/reference/`](docs/reference/)):
 - [`docs/reference/cli.md`](docs/reference/cli.md) — complete CLI reference for `harness` and `agy_orchestrator` (every subcommand, flag, and mode).
 - [`docs/reference/python-api.md`](docs/reference/python-api.md) — programmer's API: agents, workflows, verifier, and fallback chains.
 - [`docs/reference/configuration.md`](docs/reference/configuration.md) — the full environment-variable surface.
-- [`docs/reference/telegram-commands.md`](docs/reference/telegram-commands.md) — Telegram bot command reference.
 
 Guides and design:
 
