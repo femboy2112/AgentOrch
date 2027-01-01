@@ -53,7 +53,7 @@ def _dispatch(repo, monkeypatch, *, writer=None, verified=False, **kw):
     monkeypatch.setattr(dispatch_mod, "_run_workflow", fake_run_workflow)
     result = dispatch_mod.dispatch(
         "add the feature", git_pr=True, out_dir=str(repo), mode="direct",
-        generator_chain=["codex"], fallback=False, telegram_enabled=False,
+        generator_chain=["codex"], fallback=False,
         heartbeat_interval=0, **kw,
     )
     return result, captured
@@ -68,7 +68,7 @@ def test_refuses_non_git_dir(tmp_path):
     with pytest.raises(ValueError, match="git repos|git repository"):
         dispatch_mod.dispatch("x", git_pr=True, out_dir=str(plain),
                               mode="direct", generator_chain=["codex"],
-                              fallback=False, telegram_enabled=False,
+                              fallback=False,
                               heartbeat_interval=0)
 
 
@@ -78,7 +78,7 @@ def test_refuses_dirty_tree(tmp_path):
     with pytest.raises(ValueError, match="clean working tree"):
         dispatch_mod.dispatch("x", git_pr=True, out_dir=str(repo),
                               mode="direct", generator_chain=["codex"],
-                              fallback=False, telegram_enabled=False,
+                              fallback=False,
                               heartbeat_interval=0)
 
 
@@ -88,7 +88,7 @@ def test_refuses_detached_head(tmp_path):
     with pytest.raises(ValueError, match="detached"):
         dispatch_mod.dispatch("x", git_pr=True, out_dir=str(repo),
                               mode="direct", generator_chain=["codex"],
-                              fallback=False, telegram_enabled=False,
+                              fallback=False,
                               heartbeat_interval=0)
 
 
@@ -217,7 +217,7 @@ def test_without_flag_no_session_no_branch(tmp_path, monkeypatch):
     monkeypatch.setattr(dispatch_mod, "_run_workflow", fake_run_workflow)
     result = dispatch_mod.dispatch(
         "x", out_dir=str(repo), mode="direct", generator_chain=["codex"],
-        fallback=False, telegram_enabled=False, heartbeat_interval=0,
+        fallback=False, heartbeat_interval=0,
     )
     # No pr_session.json, no agentorch/* branch, write landed in the checkout.
     assert gitpr.load_session(Path(result.run_dir)) is None
@@ -276,7 +276,7 @@ def _run_with_step_events(repo, monkeypatch, run_id, steps, *, plan_graph=None):
     return dispatch_mod.dispatch(
         "multi step build", git_pr=True, out_dir=str(repo), run_id=run_id,
         mode="master", generator_chain=["codex"], fallback=False,
-        telegram_enabled=False, heartbeat_interval=0, plan_graph=plan_graph,
+        heartbeat_interval=0, plan_graph=plan_graph,
     )
 
 
@@ -444,7 +444,7 @@ def test_continue_unknown_run_raises(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="no git-pr session"):
         dispatch_mod.dispatch(
             "fix it", git_pr_continue="ghost-run", mode="direct",
-            generator_chain=["codex"], fallback=False, telegram_enabled=False,
+            generator_chain=["codex"], fallback=False,
             heartbeat_interval=0)
 
 
@@ -459,5 +459,5 @@ def test_continue_deleted_branch_raises(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="no longer exists"):
         dispatch_mod.dispatch(
             "fix it", git_pr_continue="p5-del", mode="direct",
-            generator_chain=["codex"], fallback=False, telegram_enabled=False,
+            generator_chain=["codex"], fallback=False,
             heartbeat_interval=0)

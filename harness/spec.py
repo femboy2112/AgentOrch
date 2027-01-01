@@ -80,8 +80,6 @@ async def generate_spec_async(
     critic_overrides: Optional[Dict[str, Dict[str, str]]] = None,
     watchdog_scale: float = 1.0,
     watchdog_max_bytes: Optional[int] = None,
-    telegram: Optional[bool] = None,
-    telegram_verbosity: Optional[str] = None,
 ) -> SpecResult:
     """Author a design doc for ``goal`` and capture the run.
 
@@ -116,23 +114,6 @@ async def generate_spec_async(
             fh.write(json.dumps(event, ensure_ascii=False) + "\n")
 
     EVENT_BUS.add_sink(run_id, _sink)
-    telegram_notifier = None
-    try:
-        from harness.dispatch import _build_telegram_notifier
-
-        telegram_notifier = _build_telegram_notifier(
-            run_id=run_id,
-            mode="spec",
-            enabled=telegram,
-            verbosity=telegram_verbosity,
-            instruction=goal,
-        )
-        if telegram_notifier is not None:
-            EVENT_BUS.add_sink(run_id, telegram_notifier)
-    except Exception as exc:
-        logger.debug("spec telegram notifier setup failed: %s", exc)
-        telegram_notifier = None
-
     def _post_construct_hook(agent: AgentInstance, worker: str, cfg: Dict[str, object]) -> None:
         model = str(cfg.get("model") or getattr(agent, "model", None) or "n/a")
         effort_val = cfg.get("effort")
@@ -352,12 +333,6 @@ async def generate_spec_async(
         EVENT_BUS.sinks.pop(run_id, None)
         root_logger.removeHandler(file_handler)
         file_handler.close()
-
-        if telegram_notifier is not None:
-            try:
-                telegram_notifier.finished(asdict(result))
-            except Exception as exc:
-                logger.debug("spec telegram finish summary failed: %s", exc)
 
     return result
 

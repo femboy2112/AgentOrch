@@ -1,8 +1,8 @@
 """Long-run resilience probes: event bus / observability backpressure.
 
 DIMENSION: Event bus / observability backpressure (the DEFERRED coverage gap
-from the 8e21495 fuzz-harden — event_bus / run_monitor / telegram sink were
-never long-run-fuzzed).
+from the 8e21495 fuzz-harden — event_bus and run_monitor were never
+long-run-fuzzed).
 
 Each test below encodes the *desired* resilient behavior for a hypothesized
 LONG-RUN failure mode. A passing test = the orchestrator already handles it
@@ -17,8 +17,6 @@ network, no real sleeping for long-run conditions.
 from __future__ import annotations
 
 import threading
-import time
-from typing import Any, List
 
 import pytest
 
@@ -70,82 +68,6 @@ def test_eventbus_event_ids_are_monotonic_for_replay_floor():
     # resuming subscriber would still advance correctly by id.
     assert ids == sorted(ids)
     assert ids[-1] == len(ids) - 1
-
-
-# --------------------------------------------------------------------------- #
-# Probe 2 — Telegram sink does per-event blocking file I/O on the publish path.
-# --------------------------------------------------------------------------- #
-# TelegramNotifier.__call__ is an EventBus sink invoked synchronously on the
-# dispatch event-loop thread. Per progress event it calls _suppressed_for ->
-# _live_state(), which open()+json.load()s bot_state.json EVERY event. Under
-# event flood this serializes the publish path on a filesystem stat/open/parse;
-# on a slow/contended/NFS mount each event blocks the loop, starving the
-# workers' own stream pumps. The desired behavior: bot_state.json is read at
-# most ~once (or TTL/mtime-cached), not once per event.
-#
-# OBSERVED (pre-fix): for 1000 events, state_path()'s file is opened ~1000
-# times (one per event); the "<= a small constant" assertion FAILS. -> bug.
-def test_telegram_sink_does_not_reopen_state_file_per_event(tmp_path, monkeypatch):
-    import json as _json
-    from harness import telegram as tg
-
-    state_file = tmp_path / "bot_state.json"
-    # A non-suppressing state with at least one chat (so _suppressed_for takes
-    # the real path that reads the file).
-    state_file.write_text(_json.dumps({"chats": {"42": {}}, "verbosity": "normal"}))
-
-    monkeypatch.setattr(tg, "state_path", lambda path=None: str(state_file))
-
-    opens = {"n": 0}
-    real_open = open
-
-    def counting_open(file, *a, **k):
-        if str(file) == str(state_file):
-            opens["n"] += 1
-        return real_open(file, *a, **k)
-
-    monkeypatch.setattr("builtins.open", counting_open)
-
-    class _FakeClient:
-        configured = True
-
-        def send_message(self, *a, **k):
-            return {"result": {"message_id": 1}}
-
-        def pin_chat_message(self, *a, **k):
-            return None
-
-        def edit_message_text(self, *a, **k):
-            return None
-
-    notifier = tg.TelegramNotifier(
-        run_id="r",
-        mode="direct",
-        verbosity="normal",
-        client=_FakeClient(),
-        chat_ids=[42],
-    )
-
-    N = 1000
-    for i in range(N):
-        # agent_started renders a 🤖 spin-up line at 'normal' -> a real progress
-        # event that flows through _suppressed_for -> _live_state().
-        notifier(
-            {
-                "kind": "lifecycle",
-                "worker": "codex",
-                "model": "m",
-                "effort": "high",
-                "data": {"event": "agent_started", "detail": {}},
-            }
-        )
-
-    # Resilient contract: the persisted state file is read at most a small
-    # constant number of times across the whole flood (cached), NOT per-event.
-    assert opens["n"] <= 5, (
-        f"bot_state.json opened {opens['n']}x for {N} events — per-event "
-        f"blocking I/O on the publish hot path"
-    )
 
 
 # --------------------------------------------------------------------------- #
@@ -213,86 +135,6 @@ def test_run_watchdog_aborts_pure_stderr_chatter():
             aborted = True
             break
     assert aborted, "pure-stderr stall must trip the run watchdog"
-
-
-# --------------------------------------------------------------------------- #
-# Probe 4 — Telegram flush() does not revive a dead drain worker.
-# --------------------------------------------------------------------------- #
-# _ensure_worker (re)starts the single drain daemon only when a NEW action is
-# enqueued. finished() enqueues the summary card THEN calls flush(). flush()
-# polls _queue.unfinished_tasks but does NOT call _ensure_worker — so the
-# enqueue inside finished() is the last chance to revive the worker. If the
-# worker thread has died (e.g. after an earlier poison-pill / interpreter
-# teardown race) the enqueue should still revive it before flush polls. The
-# desired behavior: after finished(), the guaranteed final-summary card is
-# actually delivered.
-#
-# We simulate the long-run "drain thread died mid-stream" by force-killing the
-# worker (poison pill + join) after a delivery, then send the end-of-run
-# summary. A resilient notifier revives the worker and delivers the card.
-def test_telegram_final_summary_survives_dead_drain_worker(tmp_path, monkeypatch):
-    import json as _json
-    from harness import telegram as tg
-
-    state_file = tmp_path / "bot_state.json"
-    state_file.write_text(_json.dumps({"chats": {}, "verbosity": "normal"}))
-    monkeypatch.setattr(tg, "state_path", lambda path=None: str(state_file))
-
-    sends: List[Any] = []
-    lock = threading.Lock()
-
-    class _RecordingClient:
-        configured = True
-
-        def send_message(self, chat_id, text, reply_markup=None):
-            with lock:
-                sends.append(("send", text))
-            return {"result": {"message_id": len(sends)}}
-
-        def pin_chat_message(self, *a, **k):
-            return None
-
-        def edit_message_text(self, chat_id, mid, text, reply_markup=None):
-            with lock:
-                sends.append(("edit", text))
-            return None
-
-    notifier = tg.TelegramNotifier(
-        run_id="run-longhaul",
-        mode="master",
-        verbosity="normal",
-        client=_RecordingClient(),
-        chat_ids=[7],
-    )
-
-    # Bring the worker up and deliver one message, then deterministically kill
-    # the drain thread (the long-run "thread died between enqueues" condition).
-    notifier._broadcast("first")
-    notifier.flush(timeout=2.0)
-    notifier._queue.put(None)  # poison pill -> worker returns
-    if notifier._worker is not None:
-        notifier._worker.join(timeout=2.0)
-    assert notifier._worker is None or not notifier._worker.is_alive(), (
-        "precondition: drain worker should be dead before the final summary"
-    )
-
-    sends.clear()
-
-    # End-of-run: must deliver the guaranteed final-summary card even though the
-    # drain worker died mid-run.
-    notifier.finished({"success": True, "run_id": "run-longhaul", "mode": "master"})
-    # give the (hopefully revived) worker a moment beyond flush()'s own poll.
-    notifier.flush(timeout=3.0)
-    deadline = time.monotonic() + 2.0
-    while not sends and time.monotonic() < deadline:
-        time.sleep(0.02)
-
-    with lock:
-        delivered = list(sends)
-    assert delivered, (
-        "end-of-run summary card was NOT delivered after the drain worker died "
-        "mid-run — finished()->flush() did not revive a dead worker"
-    )
 
 
 # --------------------------------------------------------------------------- #

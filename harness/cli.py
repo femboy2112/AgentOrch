@@ -22,7 +22,7 @@ from pathlib import Path
 from agy_orchestrator.core.agent import install_process_cleanup_handlers
 from agy_orchestrator.core.reaper import install_hardkill_reaper
 from agy_orchestrator.version import version_string
-from harness import roles
+from harness import TELEGRAM_REMOVED, roles
 from harness.dispatch import RUNS_DIR, dispatch
 
 # Singleton-broker routing (C4). These imports are stdlib-only / cheap; the
@@ -35,7 +35,6 @@ C_RESET, C_BOLD, C_GREEN, C_RED, C_YELLOW, C_CYAN = (
 )
 
 _PASSTHROUGH_PROVIDERS = {"codex", "agy", "grok", "claude"}
-_TELEGRAM_MSG_CAP = 4096
 
 
 def _setup_logging(verbose: bool) -> None:
@@ -214,65 +213,6 @@ def _parse_passthrough_provider_chain(value: str) -> list[str]:
     return chain
 
 
-def _passthrough_telegram_error(prefix: str, error: object) -> str:
-    """Short user-facing failure notice for Telegram passthrough replies."""
-    detail = " ".join(
-        line.strip()
-        for line in str(error or "").splitlines()
-        if line.strip()
-        and not line.lstrip().startswith("Traceback")
-        and not line.lstrip().startswith("File ")
-    )
-    if len(detail) > 300:
-        detail = f"{detail[:297]}..."
-    return f"⚠️ {prefix} failed." + (f"\n{detail}" if detail else "")
-
-
-def _passthrough_telegram_client():
-    """Construct the Telegram client lazily so CLI imports stay network-inert."""
-    from harness.telegram import TelegramClient
-
-    return TelegramClient()
-
-
-def _make_passthrough_telegram_client():
-    try:
-        return _passthrough_telegram_client()
-    except Exception:
-        return None
-
-
-def _send_passthrough_telegram(chat_id: str, text: str, *, client=None) -> None:
-    """Best-effort delivery for `harness ask --telegram`.
-
-    Keep this local to the CLI so importing `harness.passthrough` remains network
-    inert. TelegramClient itself is best-effort and never raises on send failure.
-    """
-    import html
-
-    def _html_chunks(raw: str, *, cap: int = _TELEGRAM_MSG_CAP) -> list[str]:
-        chunks: list[str] = []
-        current: list[str] = []
-        current_len = 0
-        for ch in raw:
-            escaped_ch = html.escape(ch, quote=False)
-            if current and current_len + len(escaped_ch) > cap:
-                chunks.append("".join(current))
-                current = []
-                current_len = 0
-            current.append(escaped_ch)
-            current_len += len(escaped_ch)
-        if current:
-            chunks.append("".join(current))
-        return chunks or ["(empty reply)"]
-
-    client = client or _make_passthrough_telegram_client()
-    if client is None:
-        return
-    for chunk in _html_chunks(text if text else "(empty reply)"):
-        client.send_message(chat_id, chunk)
-
-
 def _cmd_ask(args) -> int:
     import asyncio
     import time as _time
@@ -283,10 +223,6 @@ def _cmd_ask(args) -> int:
         provider_chain = _parse_passthrough_provider_chain(args.provider)
     except ValueError as exc:
         print(f"{C_RED}{exc}{C_RESET}", file=sys.stderr)
-        return 1
-
-    if args.telegram and not args.telegram_chat:
-        print(f"{C_RED}--telegram requires --telegram-chat ID{C_RESET}", file=sys.stderr)
         return 1
 
     session = None
@@ -337,29 +273,11 @@ def _cmd_ask(args) -> int:
             error=str(exc),
         )
 
-    telegram_client = _make_passthrough_telegram_client() if args.telegram else None
-
     if result.error:
         print(f"{C_RED}ask failed: {result.error}{C_RESET}", file=sys.stderr)
-        if args.telegram and telegram_client is not None:
-            try:
-                _send_passthrough_telegram(
-                    args.telegram_chat,
-                    _passthrough_telegram_error("Ask", result.error),
-                    client=telegram_client,
-                )
-            except Exception:
-                pass
         return 1
 
     print(result.reply)
-    if args.telegram and telegram_client is not None:
-        try:
-            _send_passthrough_telegram(
-                args.telegram_chat, result.reply, client=telegram_client
-            )
-        except Exception:
-            pass
     return 0
 
 
@@ -853,8 +771,6 @@ def _cmd_do(args) -> int:
         notify=args.notify or os.environ.get("AGY_NOTIFY") or None,
         notify_cmd=args.notify_cmd,
         heartbeat_interval=args.heartbeat_interval,
-        telegram_enabled=getattr(args, "telegram_enabled", None),
-        telegram_verbosity=getattr(args, "telegram_verbosity", None),
         gen_effort=args.gen_effort,
         gen_model=args.gen_model,
         critic_effort=args.critic_effort,
@@ -1006,8 +922,6 @@ def _cmd_spec(args) -> int:
         critic_overrides=_resolved.critic,
         watchdog_scale=_resolved.watchdog_scale,
         watchdog_max_bytes=args.watchdog_max_bytes,
-        telegram=args.telegram_enabled,
-        telegram_verbosity=args.telegram_verbosity,
     )
     ok = f"{C_GREEN}OK{C_RESET}" if result.success else f"{C_RED}FAILED{C_RESET}"
     print(f"\n{C_BOLD}── floodspec {result.run_id} [{ok}] ──{C_RESET}")
@@ -1233,6 +1147,21 @@ def _cmd_dashboard(args) -> int:
     return 1
 
 
+def _accept_removed_telegram_options(parser, *valued: str) -> None:
+    """Keep old command lines parsing, hidden from help.
+
+    ``--telegram`` and the ``valued`` options asked for Telegram, so main()
+    refuses them; ``--no-telegram`` asks for what is now always so.
+    """
+    def hidden(flag, **how):
+        parser.add_argument(flag, help=argparse.SUPPRESS, **how)
+
+    hidden("--telegram", dest="asked_telegram", action="store_const", const=True)
+    for flag in valued:
+        hidden(flag, dest="asked_telegram")
+    hidden("--no-telegram", action="store_true")
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "resurrectio":
@@ -1272,10 +1201,7 @@ def main(argv=None) -> int:
                      help="Skip the lightweight runs/<id> ask record")
     ask.add_argument("--out-dir", type=str, default=None, metavar="PATH",
                      help="Worker cwd (default: AgentOrch's repo root)")
-    ask.add_argument("--telegram", action="store_true",
-                     help="Deliver the final reply to a Telegram chat")
-    ask.add_argument("--telegram-chat", type=str, default=None, metavar="ID",
-                     help="Telegram chat id for --telegram delivery")
+    _accept_removed_telegram_options(ask, "--telegram-chat")
     ask.set_defaults(func=_cmd_ask)
 
     chat = sub.add_parser("chat", help="Open a passthrough chat REPL")
@@ -1424,21 +1350,7 @@ def main(argv=None) -> int:
                          "a watcher/dashboard reads one explicit liveness signal "
                          "instead of inferring it from file mtimes. Default 30 "
                          "(env AGY_HEARTBEAT_SECONDS); 0 disables.")
-    # Telegram build-progress bot. Auto-ON when TELEGRAM_BOT_KEY is set AND the
-    # whitelist (AGY_TELEGRAM_USERS) is non-empty; --no-telegram forces off,
-    # --telegram forces on (warns + stays off if key/whitelist missing).
-    tg = do.add_mutually_exclusive_group()
-    tg.add_argument("--telegram", dest="telegram_enabled", action="store_true", default=None,
-                    help="Force-enable Telegram build-progress notifications "
-                         "(needs TELEGRAM_BOT_KEY + a non-empty whitelist; warns "
-                         "and stays off if missing). Auto-on by default when both "
-                         "are present.")
-    tg.add_argument("--no-telegram", dest="telegram_enabled", action="store_false",
-                    help="Disable Telegram build-progress notifications for this run.")
-    do.add_argument("--telegram-verbosity", choices=["quiet", "normal", "verbose", "debug"],
-                    default=None,
-                    help="Telegram message verbosity (default env "
-                         "AGY_TELEGRAM_VERBOSITY else 'normal').")
+    _accept_removed_telegram_options(do, "--telegram-verbosity")
     # Per-role / per-provider effort + model overrides (#42). The default tier
     # (codex gpt-5.3-codex / high) is right for routine work; crank these for a
     # mission-critical, invariant-touching build that wants every provider at
@@ -1659,16 +1571,7 @@ def main(argv=None) -> int:
     eff.add_argument("--watchdog-max-bytes", type=int, default=None, metavar="BYTES",
                      help="Absolute verbose BYTE budget; must be > 0 (env "
                           "AGY_WATCHDOG_MAX_BYTES).")
-    tg = spec.add_mutually_exclusive_group()
-    tg.add_argument("--telegram", dest="telegram_enabled", action="store_true", default=None,
-                    help="Force-enable Telegram build-progress notifications for this "
-                         "spec run.")
-    tg.add_argument("--no-telegram", dest="telegram_enabled", action="store_false",
-                    help="Disable Telegram build-progress notifications for this spec run.")
-    spec.add_argument("--telegram-verbosity", choices=["quiet", "normal", "verbose", "debug"],
-                      default=None,
-                      help="Telegram message verbosity (default env "
-                           "AGY_TELEGRAM_VERBOSITY else 'normal').")
+    _accept_removed_telegram_options(spec, "--telegram-verbosity")
     spec.set_defaults(func=_cmd_spec)
 
     runs = sub.add_parser("runs", help="List recent runs")
@@ -1727,6 +1630,9 @@ def main(argv=None) -> int:
     dashboard.set_defaults(func=_cmd_dashboard)
 
     args = parser.parse_args(argv)
+    if getattr(args, "asked_telegram", None) is not None:
+        print(TELEGRAM_REMOVED, file=sys.stderr)
+        return 2
     _setup_logging(args.verbose)
     if roles.ollama_only() and args.func not in (_cmd_do, _cmd_runs, _cmd_show):
         print("Ollama bootstrap only enables do, runs, and show", file=sys.stderr)

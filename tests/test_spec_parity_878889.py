@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 
 from agy_orchestrator.core.agent import AgentInstance
 
@@ -105,115 +105,6 @@ def test_issue87_resolve_profile_max_for_architect_chain():
     assert resolved.generator["codex"] == {"model": "gpt-5.5", "effort": "max"}
 
 
-class _RecorderNotifier:
-    def __init__(self):
-        self.events: List[Dict[str, Any]] = []
-        self.finished_meta: Optional[Dict[str, Any]] = None
-        self.finished_calls = 0
-
-    def __call__(self, event: Dict[str, Any]) -> None:
-        self.events.append(event)
-
-    def finished(self, meta: Dict[str, Any]) -> None:
-        self.finished_calls += 1
-        self.finished_meta = meta
-
-
-def test_spec_telegram_notifier_added_and_finished(tmp_path, monkeypatch):
-    monkeypatch.setattr(hs, "RUNS_DIR", tmp_path)
-
-    def fake_build(
-        chain,
-        *,
-        prompt="",
-        fallback=True,
-        cycles=2,
-        codex_config=None,
-        post_construct_hook=None,
-        **_kw,
-    ):
-        reply = "# DESIGN\nbody" if chain[0] == "codex" else "APPROVED"
-        agent = _Stub(reply)
-        if post_construct_hook is not None:
-            post_construct_hook(agent, chain[0], {"model": "m", "effort": "high"})
-        return agent
-
-    monkeypatch.setattr(hs.roles, "build_role_agent", fake_build)
-
-    calls = []
-    notifier = _RecorderNotifier()
-
-    def fake_notifier_builder(*, run_id, mode, enabled, verbosity, instruction):
-        calls.append(
-            {
-                "run_id": run_id,
-                "mode": mode,
-                "enabled": enabled,
-                "verbosity": verbosity,
-                "instruction": instruction,
-            }
-        )
-        return notifier
-
-    import harness.dispatch as hdispatch
-
-    monkeypatch.setattr(hdispatch, "_build_telegram_notifier", fake_notifier_builder)
-
-    hs.generate_spec("goal", run_id="tg1", telegram=True)
-
-    assert calls and calls[0]["mode"] == "spec"
-    assert calls[0]["enabled"] is True
-    assert notifier.events
-    assert notifier.finished_calls == 1
-    assert notifier.finished_meta is not None
-    assert notifier.finished_meta.get("mode") == "spec"
-
-
-def test_spec_telegram_notifier_not_constructed_when_disabled(tmp_path, monkeypatch):
-    monkeypatch.setattr(hs, "RUNS_DIR", tmp_path)
-
-    def fake_build(
-        chain,
-        *,
-        prompt="",
-        fallback=True,
-        cycles=2,
-        codex_config=None,
-        post_construct_hook=None,
-        **_kw,
-    ):
-        reply = "# DESIGN\nbody" if chain[0] == "codex" else "APPROVED"
-        agent = _Stub(reply)
-        if post_construct_hook is not None:
-            post_construct_hook(agent, chain[0], {"model": "m", "effort": "high"})
-        return agent
-
-    monkeypatch.setattr(hs.roles, "build_role_agent", fake_build)
-
-    calls = []
-
-    def fake_notifier_builder(*, run_id, mode, enabled, verbosity, instruction):
-        calls.append(
-            {
-                "run_id": run_id,
-                "mode": mode,
-                "enabled": enabled,
-                "verbosity": verbosity,
-                "instruction": instruction,
-            }
-        )
-        return None
-
-    import harness.dispatch as hdispatch
-
-    monkeypatch.setattr(hdispatch, "_build_telegram_notifier", fake_notifier_builder)
-
-    hs.generate_spec("goal", run_id="tg0", telegram=False)
-
-    assert calls and calls[0]["enabled"] is False
-    assert calls[0]["mode"] == "spec"
-
-
 def _make_architect_chain_builder(last_provider: Optional[str]):
     state = {"i": 0}
 
@@ -267,39 +158,3 @@ def test_spec_architect_non_demoted_when_lead_authored(tmp_path, monkeypatch):
     )
     assert result.architect_author == "codex"
     assert result.architect_demoted is False
-
-
-# --- #89: the telegram finish card mirrors the CLI authored-by line --------- #
-def test_summary_card_shows_authored_by(tmp_path, monkeypatch):
-    """A spec finish card surfaces who authored, and flags a lead demotion."""
-    import harness.telegram as tg
-
-    monkeypatch.setenv("AGY_TELEGRAM_STATE", str(tmp_path / "state.json"))
-    monkeypatch.setenv("AGY_TELEGRAM_USERS", str(tmp_path / "users.json"))
-    monkeypatch.setenv("TELEGRAM_BOT_KEY", "123456:FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE")
-
-    n = tg.TelegramNotifier(
-        run_id="spec1", mode="spec", verbosity="normal",
-        client=tg.TelegramClient(), chat_ids=["4242"],
-        instruction="design a thing",
-    )
-
-    base = {"mode": "spec", "success": True, "duration_s": 12.0,
-            "quality": {"confidence": "approved"}}
-
-    # Demoted: the runner-up authored — card names it + the demotion warning.
-    demoted = n._summary_card({**base, "architect_author": "grok",
-                               "architect_demoted": True})
-    assert "authored by" in demoted
-    assert "grok" in demoted
-    assert "demoted" in demoted
-
-    # Lead authored: card names the author, no demotion flag.
-    ok = n._summary_card({**base, "architect_author": "codex",
-                          "architect_demoted": False})
-    assert "authored by" in ok and "codex" in ok
-    assert "demoted" not in ok
-
-    # A `do` run (no architect_author key) renders no authored-by line.
-    plain = n._summary_card({"mode": "master", "success": True, "duration_s": 5.0})
-    assert "authored by" not in plain

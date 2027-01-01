@@ -50,14 +50,6 @@ from dashboard.event_bus import EventBus
 from harness import roles
 from harness.run_monitor import Notifier, RunMonitor, RunStalled
 from harness.snapshot import diff_snapshots, take_snapshot
-from harness.telegram import (
-    TelegramClient,
-    TelegramNotifier,
-    load_persisted_verbosity,
-    load_whitelist,
-    resolve_verbosity,
-    whitelist_chat_ids,
-)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 RUNS_DIR = PROJECT_ROOT / "runs"
@@ -440,7 +432,7 @@ def _resolve_run_stall_abort(
 
 def _git_pr_body(session, *, mode: str, diff, quality, run_id: str) -> str:
     """Render the draft-PR body: a compact run summary + commit list. The commit
-    list is capped (PR bodies have size limits — the Telegram 4096 lesson) and the
+    list is capped (PR bodies have size limits) and the
     remainder is noted rather than silently dropped."""
     conf = (quality or {}).get("confidence", "?")
     n_add = len(getattr(diff, "added", []) or [])
@@ -1602,67 +1594,6 @@ async def _run_reconciliation(
     return result
 
 
-def _build_telegram_notifier(
-    *,
-    run_id: str,
-    mode: str,
-    enabled: Optional[bool],
-    verbosity: Optional[str],
-    instruction: Optional[str] = None,
-) -> Optional["TelegramNotifier"]:
-    """Construct a TelegramNotifier per the tri-state enable policy, or None.
-
-    enabled: None=auto (ON iff key present AND whitelist non-empty), True=force
-    ON (warn + return None if key/whitelist missing — non-fatal), False=off.
-    Any error here is swallowed; telegram never blocks or fails a dispatch.
-    """
-    try:
-        if enabled is False:
-            return None
-        client = TelegramClient()
-        # Default-off path (auto, no token): avoid the whitelist file read entirely
-        # when there's no token, since telegram can't activate anyway. The forced
-        # path (--telegram) still falls through to warn about what's missing.
-        if enabled is not True and not client.configured:
-            return None
-        entries = load_whitelist()
-        chat_ids = whitelist_chat_ids(entries)
-        if not client.configured or not chat_ids:
-            if enabled is True:
-                missing = []
-                if not client.configured:
-                    missing.append("TELEGRAM_BOT_KEY")
-                if not chat_ids:
-                    missing.append("whitelist")
-                logger.warning(
-                    "telegram: --telegram requested but %s missing — staying off "
-                    "(non-fatal)",
-                    " and ".join(missing),
-                )
-            return None
-        # Only an explicit per-dispatch --telegram-verbosity flag PINS the level.
-        # Otherwise follow the operator's persisted /verbosity default LIVE, so a
-        # mid-build /verbosity change takes effect on this run's push
-        # notifications (the prior behavior froze it at construction → the
-        # /verbosity command appeared to do nothing). The constructed default
-        # still resolves env/normal for the very first events before any state
-        # file exists; the reader overrides it whenever a persisted level is set.
-        pinned = bool(verbosity)
-        dynamic = None if pinned else load_persisted_verbosity
-        return TelegramNotifier(
-            run_id=run_id,
-            mode=mode,
-            verbosity=resolve_verbosity(verbosity),
-            client=client,
-            chat_ids=chat_ids,
-            dynamic_verbosity=dynamic,
-            instruction=instruction,
-        )
-    except Exception as exc:  # best-effort: telegram never affects dispatch
-        logger.debug("telegram notifier setup failed: %s", exc)
-        return None
-
-
 async def dispatch_async(
     instruction: str,
     *,
@@ -1719,12 +1650,6 @@ async def dispatch_async(
     notify: Optional[str] = None,
     notify_cmd: Optional[str] = None,
     heartbeat_interval: Optional[float] = None,
-    # Telegram build-progress bot. ``telegram_enabled`` is tri-state:
-    #   None  -> auto (ON iff TELEGRAM_BOT_KEY set AND whitelist non-empty),
-    #   True  -> force ON (warn + stay off if key/whitelist missing; non-fatal),
-    #   False -> force OFF. Verbosity falls back to AGY_TELEGRAM_VERBOSITY/normal.
-    telegram_enabled: Optional[bool] = None,
-    telegram_verbosity: Optional[str] = None,
     # Per-role / per-provider effort+model overrides (#42)
     gen_effort: Optional[str] = None,
     gen_model: Optional[str] = None,
@@ -1794,7 +1719,7 @@ async def dispatch_async(
         if out_dir is None:
             raise ValueError("Ollama bootstrap requires an explicit disposable --out-dir")
         if (git_pr or git_pr_continue or reconcile or candidate_setup or web_search
-                or notify or notify_cmd or telegram_enabled):
+                or notify or notify_cmd):
             raise ValueError("Ollama bootstrap does not permit publication, reconciliation, setup or web search")
         if not (mode in ("feedback", "vote") or (mode == "master" and plan_only)):
             raise ValueError("Ollama bootstrap supports feedback, vote, and master --plan-only only")
@@ -1802,7 +1727,6 @@ async def dispatch_async(
             raise ValueError("Ollama bootstrap requires an operator verification command")
         baseline_gate = not plan_only
         fallback = False
-        telegram_enabled = False
         max_parallel_workers = 1
         branches = min(2, max(1, branches))
         max_iterations = min(3, max(1, max_iterations))
@@ -2178,31 +2102,6 @@ async def dispatch_async(
                 logger.debug("git-pr step commit skipped: %s", exc)
 
         EVENT_BUS.add_sink(run_id, _git_pr_step_commit)
-
-    # Telegram build-progress sink (best-effort; fully exception-isolated). Any
-    # telegram error here is swallowed (debug log) and never affects dispatch.
-    telegram_notifier = _build_telegram_notifier(
-        run_id=run_id,
-        mode=mode,
-        enabled=telegram_enabled,
-        verbosity=telegram_verbosity,
-        instruction=instruction,
-    )
-    telegram_poller = None
-    if telegram_notifier is not None:
-        EVENT_BUS.add_sink(run_id, telegram_notifier)
-        # Serve inbound commands (/status, /track, …) WHILE this build runs, so the
-        # bot isn't notify-only when no standalone daemon is up (issue #63). Cross-
-        # process singleton-guarded (flock): a no-op if a daemon/sibling already
-        # polls. Fully best-effort — never blocks or fails the dispatch.
-        try:
-            from harness.telegram_bot import EmbeddedCommandPoller
-
-            poller = EmbeddedCommandPoller()
-            if poller.start():
-                telegram_poller = poller
-        except Exception as exc:  # telegram must never affect dispatch
-            logger.debug("embedded telegram command poller not started: %s", exc)
 
     dispatch_pub = EVENT_BUS.publisher_for(
         run_id,
@@ -2866,20 +2765,6 @@ async def dispatch_async(
     # backslashreplace in _atomic_write_text is a belt-and-suspenders backstop.
     _atomic_write_text(run_dir / "meta.json", json.dumps(meta_dict, indent=2))
 
-    # Telegram final-summary card (best-effort; never affects dispatch result).
-    if telegram_notifier is not None:
-        try:
-            telegram_notifier.finished(meta_dict)
-        except Exception as exc:
-            logger.debug("telegram finish summary failed: %s", exc)
-    # Stop the embedded command poller (releases the getUpdates singleton lock so a
-    # standalone daemon or the next dispatch can take over). Best-effort (#63).
-    if telegram_poller is not None:
-        try:
-            telegram_poller.stop()
-        except Exception as exc:
-            logger.debug("telegram command poller stop failed: %s", exc)
-
     return result
 
 
@@ -2921,8 +2806,6 @@ def dispatch(
     notify: Optional[str] = None,
     notify_cmd: Optional[str] = None,
     heartbeat_interval: Optional[float] = None,
-    telegram_enabled: Optional[bool] = None,
-    telegram_verbosity: Optional[str] = None,
     # Per-role / per-provider effort+model overrides (#42)
     gen_effort: Optional[str] = None,
     gen_model: Optional[str] = None,
@@ -2995,8 +2878,6 @@ def dispatch(
             notify=notify,
             notify_cmd=notify_cmd,
             heartbeat_interval=heartbeat_interval,
-            telegram_enabled=telegram_enabled,
-            telegram_verbosity=telegram_verbosity,
             gen_effort=gen_effort,
             gen_model=gen_model,
             critic_effort=critic_effort,

@@ -29,6 +29,7 @@ import time
 from pathlib import Path
 from typing import Awaitable, Callable, Optional
 
+from harness import TELEGRAM_REMOVED
 from harness.job_queue import Job, JobQueue
 
 logger = logging.getLogger(__name__)
@@ -259,7 +260,12 @@ class Broker:
         """Run one job through dispatch_fn, persisting done/failed + freeing pools."""
         try:
             try:
-                raw = await self.dispatch_fn(**job.kwargs)
+                kwargs = dict(job.kwargs)
+                # A job saved by an older build still carries the Telegram keys.
+                asked = [kwargs.pop(k, None) for k in ("telegram_enabled", "telegram_verbosity")]
+                if any(asked):
+                    logger.warning(TELEGRAM_REMOVED)
+                raw = await self.dispatch_fn(**kwargs)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - any dispatch failure -> failed job

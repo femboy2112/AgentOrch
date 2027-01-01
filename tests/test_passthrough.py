@@ -3,16 +3,12 @@ from __future__ import annotations
 import asyncio
 import json
 import subprocess
-import sys
 import time
 
 import pytest
 
 from agy_orchestrator.core.agent import AgentInstance
-from harness import cli, dispatch, passthrough, roles, telegram_bot as bot
-
-
-FAKE_CHAT_ID = 12345
+from harness import cli, dispatch, passthrough, roles
 
 
 @pytest.fixture(autouse=True)
@@ -26,8 +22,6 @@ def _isolate_passthrough(tmp_path, monkeypatch):
     monkeypatch.setenv("AGY_BENCH_MOCK_OUTPUT", "mock passthrough reply")
     monkeypatch.setenv("AGY_WATCHDOG", "off")
     monkeypatch.setenv("AGY_USAGE_WALL_BACKOFF", "0")
-    monkeypatch.setenv("AGY_TELEGRAM_STATE", str(tmp_path / "telegram_state.json"))
-    monkeypatch.setenv("TELEGRAM_BOT_KEY", "123456:FAKE-TEST-TOKEN")
 
     def fake_atomic_write_text(path, text, *, encoding="utf-8"):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -48,30 +42,6 @@ def _isolate_passthrough(tmp_path, monkeypatch):
     monkeypatch.setattr(asyncio, "create_subprocess_exec", forbidden_async_exec)
     monkeypatch.setattr(roles, "_codex_model_fallbacks", lambda _configs: {})
     return runs_dir
-
-
-class _FakeTelegramClient:
-    instances = []
-
-    def __init__(self):
-        self.messages = []
-        _FakeTelegramClient.instances.append(self)
-
-    def send_message(self, chat_id, text, **kwargs):
-        self.messages.append((chat_id, text, kwargs))
-        return {"ok": True}
-
-
-def _install_fake_telegram(monkeypatch):
-    from harness import telegram
-
-    _FakeTelegramClient.instances = []
-    monkeypatch.setattr(telegram, "TelegramClient", _FakeTelegramClient)
-
-
-@pytest.fixture(autouse=True)
-def _fake_telegram_client(monkeypatch):
-    _install_fake_telegram(monkeypatch)
 
 
 def _run(coro):
@@ -366,224 +336,20 @@ def test_session_slug_sanitizes_and_bounds_plain_names():
     assert long_path.stem == "a" * passthrough.SESSION_ID_MAX_LEN
 
 
-def test_telegram_ask_and_chat_build_detached_argv_lists(monkeypatch):
-    calls = []
-    state = {"chats": {str(FAKE_CHAT_ID): {"mute_until": "on"}}}
-    monkeypatch.delenv("AGY_PASSTHROUGH_PROVIDER", raising=False)
-    monkeypatch.setattr(bot, "_spawn_dispatch", lambda argv: calls.append(list(argv)) or 222)
-
-    ask_reply = bot.handle_command(
-        "/ask --provider agy summarize this", state=state, chat_id=FAKE_CHAT_ID
-    )
-    ask_argv = calls[-1]
-    assert ask_reply == "🤔 asking agy…"
-    assert isinstance(ask_argv, list)
-    assert ask_argv[:4] == [sys.executable, "-m", "harness", "ask"]
-    assert ask_argv[4] == "summarize this"
-    assert ask_argv[5:] == [
-        "--provider",
-        "agy",
-        "--telegram",
-        "--telegram-chat",
-        str(FAKE_CHAT_ID),
-    ]
-
-    chat_reply = bot.handle_command(
-        "/chat --provider grok remember this", state=state, chat_id=FAKE_CHAT_ID
-    )
-    chat_argv = calls[-1]
-    assert chat_reply == "🤔 asking grok…"
-    assert chat_argv[:4] == [sys.executable, "-m", "harness", "ask"]
-    assert chat_argv[4] == "remember this"
-    assert chat_argv[chat_argv.index("--provider") + 1] == "grok"
-    assert chat_argv[chat_argv.index("--session") + 1] == f"tg-{FAKE_CHAT_ID}"
-    assert chat_argv[chat_argv.index("--telegram-chat") + 1] == str(FAKE_CHAT_ID)
-    assert "--telegram" in chat_argv
-    assert state["chats"][str(FAKE_CHAT_ID)]["passthrough_provider"] == "grok"
-    assert state["chats"][str(FAKE_CHAT_ID)]["mute_until"] == "on"
-
-
-def test_telegram_invalid_provider_rejected_and_chat_new_resets(monkeypatch):
-    calls = []
-    deleted = []
-    state = {}
-    monkeypatch.setattr(bot, "_spawn_dispatch", lambda argv: calls.append(list(argv)) or 222)
-    monkeypatch.setattr(
-        passthrough.SessionStore,
-        "delete_session",
-        staticmethod(lambda session_id: deleted.append(session_id)),
-    )
-
-    bad = bot.handle_command(
-        "/ask --provider nope prompt", state=state, chat_id=FAKE_CHAT_ID
-    )
-    assert "Unknown provider" in bad
-    assert calls == []
-
-    reset = bot.handle_command("/chat new", state=state, chat_id=FAKE_CHAT_ID)
-    assert reset == "🧹 Chat session reset."
-    assert deleted == [f"tg-{FAKE_CHAT_ID}"]
-    assert calls == []
-
-
-def test_telegram_passthrough_commands_inherit_whitelist_gate(tmp_path, monkeypatch):
-    users_path = tmp_path / "users.json"
-    users_path.write_text('[{"id": 111, "username": "allowed"}]', encoding="utf-8")
-    calls = []
-
-    class FakeClient:
-        def __init__(self):
-            self.messages = []
-
-        def send_message(self, chat_id, text, reply_markup=None):
-            self.messages.append((chat_id, text, reply_markup))
-            return {"ok": True}
-
-    monkeypatch.setattr(bot, "_spawn_dispatch", lambda argv: calls.append(list(argv)) or 222)
-    client = FakeClient()
-    daemon = bot.BotDaemon(
-        client=client,
-        users_path=str(users_path),
-        state_file=str(tmp_path / "state.json"),
-    )
-
-    daemon._process_update(
-        {
-            "update_id": 1,
-            "message": {
-                "from": {"id": 999},
-                "chat": {"id": FAKE_CHAT_ID},
-                "message_id": 77,
-                "text": "/ask should not spawn",
-            },
-        }
-    )
-
-    assert calls == []
-    assert client.messages == []
-
-
-def test_ask_telegram_sends_escaped_reply_once(monkeypatch, capsys):
-    _install_fake_telegram(monkeypatch)
-
+def test_ask_failed_turn_exits_one_and_prints_no_reply(monkeypatch, capsys):
     async def fake_run_turn(*_args, **_kwargs):
         return passthrough.PassthroughResult(
-            reply="<b>hello</b> & goodbye",
-            provider_used="codex",
+            reply="", provider_used="codex", error="RuntimeError: boom"
         )
 
     monkeypatch.setattr(passthrough, "run_turn", fake_run_turn)
 
-    rc = cli.main(
-        [
-            "ask",
-            "prompt",
-            "--telegram",
-            "--telegram-chat",
-            str(FAKE_CHAT_ID),
-            "--no-capture",
-        ]
-    )
-
-    assert rc == 0
-    assert capsys.readouterr().out == "<b>hello</b> & goodbye\n"
-    assert len(_FakeTelegramClient.instances) == 1
-    assert _FakeTelegramClient.instances[0].messages == [
-        (str(FAKE_CHAT_ID), "&lt;b&gt;hello&lt;/b&gt; &amp; goodbye", {})
-    ]
-
-
-def test_ask_telegram_splits_long_escaped_reply(monkeypatch):
-    _install_fake_telegram(monkeypatch)
-    reply = "<" + ("x" * 5000)
-
-    async def fake_run_turn(*_args, **_kwargs):
-        return passthrough.PassthroughResult(reply=reply, provider_used="codex")
-
-    monkeypatch.setattr(passthrough, "run_turn", fake_run_turn)
-
-    rc = cli.main(
-        [
-            "ask",
-            "prompt",
-            "--telegram",
-            "--telegram-chat",
-            str(FAKE_CHAT_ID),
-            "--no-capture",
-        ]
-    )
-
-    assert rc == 0
-    messages = _FakeTelegramClient.instances[0].messages
-    assert len(messages) == 2
-    assert all(chat_id == str(FAKE_CHAT_ID) for chat_id, _text, _kwargs in messages)
-    assert all(len(text) <= 4096 for _chat_id, text, _kwargs in messages)
-    assert messages[0][1].startswith("&lt;")
-
-
-def test_ask_telegram_error_sends_short_notice_no_traceback(monkeypatch, capsys):
-    _install_fake_telegram(monkeypatch)
-
-    async def fake_run_turn(*_args, **_kwargs):
-        return passthrough.PassthroughResult(
-            reply="",
-            provider_used="codex",
-            error='Traceback (most recent call last):\n  File "x.py", line 1\nRuntimeError: boom',
-        )
-
-    monkeypatch.setattr(passthrough, "run_turn", fake_run_turn)
-
-    rc = cli.main(
-        [
-            "ask",
-            "prompt",
-            "--telegram",
-            "--telegram-chat",
-            str(FAKE_CHAT_ID),
-            "--no-capture",
-        ]
-    )
+    rc = cli.main(["ask", "prompt", "--no-capture"])
 
     assert rc == 1
-    capsys.readouterr()
-    assert len(_FakeTelegramClient.instances) == 1
-    [(chat_id, text, _kwargs)] = _FakeTelegramClient.instances[0].messages
-    assert chat_id == str(FAKE_CHAT_ID)
-    assert "Ask failed" in text
-    assert "RuntimeError: boom" in text
-    assert "Traceback" not in text
-    assert "File " not in text
-
-
-def test_ask_telegram_client_setup_failure_does_not_crash_or_retry(monkeypatch):
-    from harness import telegram
-
-    attempts = []
-
-    class RaisingTelegramClient:
-        def __init__(self):
-            attempts.append("init")
-            raise RuntimeError("telegram unavailable")
-
-    async def fake_run_turn(*_args, **_kwargs):
-        return passthrough.PassthroughResult(reply="ok", provider_used="codex")
-
-    monkeypatch.setattr(telegram, "TelegramClient", RaisingTelegramClient)
-    monkeypatch.setattr(passthrough, "run_turn", fake_run_turn)
-
-    rc = cli.main(
-        [
-            "ask",
-            "prompt",
-            "--telegram",
-            "--telegram-chat",
-            str(FAKE_CHAT_ID),
-            "--no-capture",
-        ]
-    )
-
-    assert rc == 0
-    assert attempts == ["init"]
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "ask failed: RuntimeError: boom" in err
 
 
 def test_capture_default_writes_minimal_run_metadata_and_no_capture_writes_none(
@@ -644,7 +410,7 @@ def test_capture_default_writes_minimal_run_metadata_and_no_capture_writes_none(
 # --------------------------------------------------------------------------- #
 def test_concurrent_same_session_saves_do_not_crash_and_leave_valid_file():
     """A fixed .tmp name raced when the SAME session was saved concurrently
-    (e.g. two rapid Telegram /chat turns); a unique per-write tmp fixes it."""
+    (two ask processes at once); a unique per-write tmp fixes it."""
     import threading
 
     errors = []

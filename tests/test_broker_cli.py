@@ -143,8 +143,6 @@ def _expected_default_kwargs():
         notify=None,
         notify_cmd=None,
         heartbeat_interval=None,
-        telegram_enabled=None,
-        telegram_verbosity=None,
         gen_effort=None,
         gen_model=None,
         critic_effort=None,
