@@ -1829,9 +1829,8 @@ async def dispatch_async(
     run_dir.mkdir(parents=True, exist_ok=True)
     events_path = run_dir / "events.jsonl"
     events_path.touch()
-    # Record the dispatching PID so the run tracker can deregister a stillborn /
-    # early-exiting / killed run the instant its process is gone, instead of
-    # showing it "in progress" forever (issue #67). Best-effort; never fatal.
+    # Record the dispatching PID as a run artifact, so a killed run can be told
+    # from a live one by hand. Nothing here reads it. Best-effort; never fatal.
     try:
         (run_dir / "run.pid").write_text(str(os.getpid()), encoding="utf-8")
     except Exception:
