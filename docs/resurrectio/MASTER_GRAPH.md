@@ -56,6 +56,11 @@ The intent is in the journal before anything is prepared, and in the adapter's r
 A crash leaves one of those, and a later `step` reads back and never sends again. One gap stays for the
 operator: a death between the adapter's record and the send leaves `unknown_effect` (`NO_RECORD`) for good.
 
+A kill (`SIGTERM`) or a closed terminal takes the send client down with the broker, so it cannot place the job
+afterwards. `SIGKILL` cannot be caught: after one, see that no send client is still running before a `cancel`.
+A failed job whose receipt did not come down stays `waiting`, and the next `step` asks for it again. If it
+never comes, `cancel RUN_ID` (not the broker's) ends the run.
+
 A new send happens only while the run is `waiting_for_broker`. Revocation, expiry, a cancelled run and a
 passed run deadline each stop it. None stops reading back a job
 already sent. A revocation that arrives after the client has answered `ready` may miss that send: cancel it.
