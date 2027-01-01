@@ -3,8 +3,12 @@
 **NOT RUN.** No cloud call, no Furnace job and no R420 contact has been made for this. Everything behind it is
 fixture evidence. A yes covers this one run: one run ID, one job. It does not cover a second try.
 
-The question, to be asked once every HOLD below is closed: **May `joined-live-1` run once, as this page says: one
-synthetic task, at most 16 calls to `deepseek-v4.1-flash:1214-cloud` and one 60 s job on the R420?**
+The question, asked in these words everywhere, once every HOLD below is closed:
+
+**May joined-live-1 run once? It sends one made-up file to Ollama Cloud, at most 16 calls, stops at 196,608 tokens
+(the last reply can pass it), price not known, and runs one 60 s job on the R420. No second try. yes/no**
+
+The controller runs this. The owner answers, and types nothing.
 
 ## What it does
 
@@ -41,7 +45,7 @@ say no.
 - Output tokens requested: at most 2,048 per call and 16,384 per session, **32,768** in all.
 - Reported tokens (prompt and output): the session stops past 98,304, **196,608** in all. The count is checked
   after a reply, so the last reply can pass it. Missing usage is recorded as unknown.
-- Time: 150 s per session and **600 s** for the whole run from the first `run`, the job and your typing included.
+- Time: 150 s per session and **600 s** for the whole run from the first `run`, the job included. Nobody types in it.
 - Money: no price is on record here. The calls count against the plan of the signed-in Ollama account. The token
   ceilings above are the only limit this code enforces.
 - Furnace jobs: **one**. With count 1, a repair after a rejection is proposed but cannot be sent. Its session
@@ -61,7 +65,7 @@ say no.
 
 ## Before it can run (each one is a HOLD)
 
-1. This work reviewed and on `main`.
+1. This work reviewed and on `main`, and `--rehearse` green on that commit.
 2. RC.9 installed and running on the R420: RC.8 has no admission cutoff. Then the AgentOrch client pin moved to
    the client of that release, by the one reviewed change and under the five conditions in the
    [adapter notes](FURNACE_ADAPTER.md#the-client-pin-and-the-candidate-that-is-not-adopted). The pin is protected
@@ -75,63 +79,69 @@ say no.
 
 ## Commands
 
-`BASE` and `STATE` are private directories on a durable local disk, outside any checkout: absolute, no links, no
-`~`, and mounted. Make `BASE` yourself (`mkdir -m 700`). The broker refuses a state folder whose parent is missing,
-or one that no longer holds an operation it has recorded.
+One script does it: `scripts/resurrectio_joined_run.py`. It needs one of three flags and starts nothing without one.
 
 ```sh
-python scripts/resurrectio_fixture.py --joined --id joined-live-1 --output "$BASE/joined"
-python -m harness resurrectio --state-dir "$STATE" doctor
+python scripts/resurrectio_joined_run.py --rehearse
+python scripts/resurrectio_joined_run.py --check --base "$BASE" --client-checkout "$CLIENT" --image "$IMAGE" \
+  --confirm reviewed --confirm durable-disk --confirm signed-in --confirm daemon-free --confirm lab-window
 ```
 
-Write `$BASE/grant.json`, mode 0600. `principal` must be the output of `id -un`, `furnace_principal` the value
-`doctor` of the Furnace client reports for the job key, `expires_at` 15 minutes ahead
-(`$(( $(date +%s) + 900 ))`). Paths are absolute. `state_dir` is new and used for nothing else.
+After the yes, the second command again with `--live` in place of `--check`.
 
-```json
-{
-  "schema": 1,
-  "grant_id": "joined-live-1",
-  "principal": "<local account>",
-  "campaign": "joined-live-1",
-  "furnace_principal": "<16 hex digits>",
-  "client_checkout": "<reviewed ToadstoolOS checkout>",
-  "state_dir": "<BASE>/furnace-state",
-  "repository": "<BASE>/joined/repo",
-  "commit": "daae36c48be24f5fd1c2b2e78b3ead47d6373059",
-  "profile": "python-tests",
-  "count": 1,
-  "expires_at": 0
-}
-```
+- `--rehearse` is the same code over the test fixtures: a scripted model on loopback and a stand-in for the client and
+  the R420. No network. It shows the sequence, and nothing about the cloud, the real client or her. **NOT RUN** yet.
+- `--check` closes the holds before the owner is asked. It sends the R420 `doctor` and `ready`, asks the local daemon
+  for its tags and starts nothing. Run it as often as needed.
+- `--live` makes the same checks again and starts only if all of them pass: fixture, grant, `run`, `broker step` every
+  5 s until it is settled, `resume`, verdict. A check that holds costs no call, no job and no yes.
+
+`BASE` is a new private directory (`mkdir -m 700`) on a durable local disk, outside any checkout: absolute, no links,
+no `~`, and mounted. `CLIENT` is a clean ToadstoolOS checkout at the pinned commit. `IMAGE` is the full commit the
+installed release was built from; she must report the same one.
+
+The script checks: this checkout is clean and on `origin/main` as last fetched, platform, disk, sandbox, paths, the
+inputs and ceilings above against the code, the daemon lists the exact tag and no earlier call hangs, the client pin has
+the cutoff, the job-only key, ownership, the catalogue, readiness, her image. It **cannot** see what `--confirm` names:
+that is the controller's word, and is printed as that.
+
+It writes `$BASE/grant.json` itself, mode 0600: this account, the principal `doctor` reported, campaign and grant ID
+`joined-live-1`, the base commit above, profile `python-tests`, `count` 1, expiry 15 minutes ahead. It refuses a `BASE`
+that holds anything of an earlier run. It cannot see a run made under another `BASE`: do not make one.
+
+Each step prints one JSON line. The last one has the verdict by the rules below, the calls made and the tokens, or
+`unknown` where a reply named no count. It reads and prints no key.
+
+By hand, to look at it or end it, with `STATE="$BASE/state"`:
 
 ```sh
-python -m harness resurrectio --state-dir "$STATE" run "$BASE/joined/task.json"      # waiting_for_broker
-python -m harness resurrectio --state-dir "$STATE" broker step --grant "$BASE/grant.json" joined-live-1
-# again while it says "waiting"; then, when it says "settled":
-python -m harness resurrectio --state-dir "$STATE" resume joined-live-1
 python -m harness resurrectio --state-dir "$STATE" status joined-live-1 --events
+python -m harness resurrectio --state-dir "$STATE" broker revoke --grant "$BASE/grant.json"
+python -m harness resurrectio --state-dir "$STATE" broker cancel --grant "$BASE/grant.json" joined-live-1
+python -m harness resurrectio --state-dir "$STATE" cancel joined-live-1
 ```
 
-To stop: `broker revoke --grant ...` bars any further send. `broker cancel --grant ... joined-live-1` cancels
-the sent job under its own ID. `cancel joined-live-1` ends the run.
+`broker revoke` bars any further send, `broker cancel` cancels the sent job under its own ID, and the last one ends the
+run. If the script is killed, the job may still run: look with `status` first. No second `--live`.
 
 ## Stop rules
 
-Stop, keep the state directories and report, with no second run, when any of these happens:
+The script stops by these itself and keeps the folders. Before the start it says `held`, after it `neither`. Report
+it, with no second run:
 
 - a precondition fails, or the model, the client pin, the principal or the catalogue differs from the above;
 - the run says `unknown_effect`, `blocked`, `interrupted` or `waiting_for_provider`;
-- the broker answers anything but `waiting`, `settled` or `idle` (never run the fixture or `run` again to get
-  round it);
-- the status shows attempt 2: do not call the broker for it;
+- the broker answers anything but `waiting` or `settled` (never start again to get round it);
 - the R420 drops, its guard acts, or the 600 s run deadline passes.
+
+If the status shows attempt 2, the first candidate was rejected: do not call the broker for it.
 
 ## How it is judged
 
 **Green** needs all of: run status `review_required`; in `receipt.json` the node `normalize` is `verified`, its
 job `collected_review_required` and its commit the one the broker recorded; exactly one job ID on the server;
-`artifact.diff` changes `main.py` alone and reads sensibly to a person.
+`artifact.diff` changes `main.py` alone and reads sensibly to a person. The script says `green_unread`: it
+counts the job its own journal recorded, and cannot do the server's count or the reading.
 
 **Red** is a decided rejection: the job ran, and the job failed or the oracle said no. The run has no artifact.
 That is a result about the model or the task, and it is recorded as it stands.

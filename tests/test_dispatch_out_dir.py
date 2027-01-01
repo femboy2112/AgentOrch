@@ -14,6 +14,7 @@ land files inside AgentOrch itself. Three behaviours under test:
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import List, Optional
 
@@ -85,6 +86,21 @@ def test_default_dispatch_leaves_agent_cwd_unset(tmp_path, monkeypatch):
     assert result.success is True
     assert len(_StubAgent.constructed) == 1
     assert _StubAgent.constructed[0].cwd is None
+
+
+def test_a_dispatch_reached_without_a_command_line_drops_the_ollama_key(tmp_path, monkeypatch):
+    """`uvicorn dashboard.server:app` and a direct import pass no main() of ours on the way to a worker."""
+    monkeypatch.setattr(dispatch_mod, "RUNS_DIR", tmp_path / "runs")
+    monkeypatch.setenv("OLLAMA_API_KEY", "fixture-not-a-key")
+    run_async, seen = _StubAgent.run_async, []
+
+    async def watched(self, piped_input=None):
+        seen.append("OLLAMA_API_KEY" in (self._child_env() or os.environ))
+        return await run_async(self, piped_input)
+
+    monkeypatch.setattr(_StubAgent, "run_async", watched)
+    assert dispatch_mod.dispatch("noop", mode="direct", generator_chain=["codex"]).success is True
+    assert seen == [False]
 
 
 def test_out_dir_pins_agent_cwd(tmp_path, monkeypatch):

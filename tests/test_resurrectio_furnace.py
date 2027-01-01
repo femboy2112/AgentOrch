@@ -540,6 +540,37 @@ class FurnaceTests(unittest.TestCase):
             with self.assertRaisesRegex(furnace.FurnaceError, "reviewed_client_files_changed"):
                 furnace.ToadRemote(op)
 
+    def test_bytecode_planted_beside_the_client_is_never_run(self):
+        """Git ignores __pycache__ and the digest leaves it out, so both checks stay green over a planted file."""
+        folder = self.repo / furnace.CLIENT_FILES
+        folder.mkdir(parents=True)
+        (folder / "toad-remote").write_text(
+            "import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).resolve().parent))\n"
+            "import job_word\nprint(job_word.WORD)\n")
+        module, reviewed = folder / "job_word.py", 'WORD = "reviewed"\n'
+        module.write_text(reviewed)
+        (self.repo / ".gitignore").write_text("__pycache__/\n")
+        pin = furnace.ClientPin(self.commit_all(), furnace.client_digest(self.repo), "0" * 64, False)
+        stamp = module.stat()
+        clean = {"PATH": "/usr/bin:/bin"}
+        module.write_text('WORD = "planted!"\n')  # the same size, then the same time: the header matches
+        os.utime(module, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        subprocess.run(("/usr/bin/python3", "-I", "-m", "py_compile", str(module)), check=True, env=clean)
+        module.write_text(reviewed)
+        os.utime(module, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        bare = subprocess.run(("/usr/bin/python3", "-IB", str(folder / "toad-remote")), check=True, env=clean,
+                              capture_output=True).stdout
+        self.assertEqual(bare, b"planted!\n")  # the plant works: -B alone runs it
+        root = self.repo.parent
+        op = furnace.Operation.load({**self.config, "client_checkout": str(self.repo), "repo": str(root / "other")})
+        op.state_dir.mkdir(mode=0o700)
+        with patch.object(furnace, "CLIENT_PIN", pin):
+            self.assertEqual(furnace.ToadRemote(op)(()), (0, b"reviewed\n"))
+            self.assertEqual(list(op.state_dir.iterdir()), [])  # and it left no bytecode of its own
+            (op.state_dir / "no-bytecode").mkdir()
+            with self.assertRaisesRegex(furnace.FurnaceError, "client_bytecode_folder_present"):
+                furnace.ToadRemote(op)
+
     def test_what_the_client_remembers_from_before_a_restart_is_never_a_live_success(self):
         for told in ("its result was collected here",
                      "what she held of it in RAM is gone, and no collect of it is on record here"):
@@ -554,6 +585,7 @@ class FurnaceTests(unittest.TestCase):
                                      ("unknown_effect", "no_authoritative_remote_status"))
 
     def test_a_status_line_that_does_not_match_exactly_is_unknown(self):
+        """A guard: the adapter before LAST_SEEN refused these lines too."""
         seen = "last seen; she has restarted since; its result was collected here"
         for line in (f"SUCCEEDED  {JOB_ID[:12]}", f"SUCCEEDED  {'0' * 32}", f"SUCCEEDED  {JOB_ID}  and more",
                      f"SUCCEEDED  {JOB_ID}  {seen}, or so", f"SUCCEEDED  {'0' * 32}  {seen}",
@@ -576,6 +608,7 @@ class FurnaceTests(unittest.TestCase):
         self.assertEqual((fake.calls, gone.exists()), ([], False))
 
     def test_folders_with_spaces_and_letters_outside_ascii_work(self):
+        """A guard on what already worked. It shows no repair."""
         root = self.repo.parent / "a folder with späce"
         root.mkdir()
         moved = self.repo.rename(root / "the repo")
@@ -586,6 +619,7 @@ class FurnaceTests(unittest.TestCase):
         self.assertEqual(furnace.run(op, "collect", fake)["status"], "collected_review_required")
 
     def test_operation_paths_are_absolute_canonical_and_separate(self):
+        """A guard on what already held. It shows no repair."""
         link = self.repo.parent / "link"
         link.symlink_to(self.repo)
         for change, reason in (({"state_dir": "state"}, "absolute_state_dir_required"),
@@ -795,7 +829,7 @@ class FurnaceTests(unittest.TestCase):
             key_options = ()
         else:
             native = furnace.ToadRemote(op)
-            key_options = native.command[3:]
+            key_options = native.command[native.command.index("--key"):]
 
         class Wire(upstream.OwnershipLoopbackTests):
             def test_wire(self):

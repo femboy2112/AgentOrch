@@ -11,9 +11,11 @@ from __future__ import annotations
 import asyncio
 import inspect
 import os
+import sys
 
 import pytest
 
+from agy_orchestrator import cli as older_cli
 from harness import cli
 from harness.broker import Broker
 from harness.dispatch import DispatchResult, dispatch_async
@@ -368,6 +370,20 @@ def test_no_worker_started_by_the_cli_can_inherit_the_ollama_key(monkeypatch):
     monkeypatch.setattr(cli, "dispatch",
                         lambda *a, **k: seen.append("OLLAMA_API_KEY" in os.environ) or _result())
     assert cli.main(["do", "hi", "--direct"]) == 0
+    assert seen == [False]
+
+
+def test_no_worker_started_by_the_older_cli_can_inherit_the_ollama_key(monkeypatch):
+    seen = []
+
+    async def chain(_args, _profile):
+        seen.append("OLLAMA_API_KEY" in os.environ)
+
+    monkeypatch.setenv("OLLAMA_API_KEY", "fixture-not-a-key")
+    monkeypatch.delenv("AGY_OLLAMA_ONLY", raising=False)
+    monkeypatch.setattr(older_cli, "run_chain", chain)
+    monkeypatch.setattr(sys, "argv", ["agy-orchestrator", "chain", "--prompt", "hi"])
+    older_cli.main()
     assert seen == [False]
 
 

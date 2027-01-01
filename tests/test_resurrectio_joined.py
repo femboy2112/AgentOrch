@@ -35,6 +35,7 @@ GOOD = b'print("A ready")\n'
 WRONG = b'print("A wrong")\n'
 ALSO_WRONG = b'print("A still wrong")\n'
 RUN = "joined"
+IMAGE = "e" * 40  # the commit the stand-in server says it was built from
 
 # The adapter client and the broker command as two real processes, for the signals of a real kill.
 SLOW_CLIENT = """
@@ -104,7 +105,8 @@ class Wire:
         self.on.get(verb, lambda _args: None)(args)
         if verb == "doctor":
             return 0, furnace.encode({"caller": {"principal": PRINCIPAL, "role": "job"},
-                                     "catalog_sha256": furnace.CATALOG_SHA256, "enforce": True})
+                                     "catalog_sha256": furnace.CATALOG_SHA256, "enforce": True,
+                                     "environment": {"schema": 1, "image": IMAGE, "packages": None}})
         if verb == "ready":
             return 0, b"ANSWER  YES  for catalog\n"
         if verb == "submit":
@@ -507,7 +509,7 @@ class JoinedPathTests(Joined):
         calls = list(wire.calls)
         for action in (self.step, self.cancel):
             with self.subTest(action=action.__name__), \
-                    self.assertRaisesRegex(Uncertain, "does not hold this operation"):
+                    self.assertRaisesRegex(Uncertain, "does not hold an operation this run recorded"):
                 action(wire, grant)
         self.assertEqual(wire.calls, calls)
         self.assertIsNone(self.checkpoint(SETTLED.format("a", 1)))
@@ -515,6 +517,53 @@ class JoinedPathTests(Joined):
         kept.rename(self.furnace_state)  # mounted again: the same job is read back
         wire.jobs = dict.fromkeys(wire.jobs, "SUCCEEDED")
         self.assertEqual(self.step(wire, grant)["status"], "settled")
+        self.assertEqual(len(wire.verbs("submit")), 1)
+
+    def lose_state_then_refuse(self, wire, grant):
+        """The state folder goes between two operations. Nothing may be sent; then it is put back."""
+        kept = self.furnace_state.rename(self.root / "kept")
+        calls = list(wire.calls)
+        with self.assertRaisesRegex(Uncertain, "does not hold an operation this run recorded"):
+            self.step(wire, grant)
+        self.assertEqual(wire.calls, calls)
+        shutil.rmtree(self.furnace_state)
+        kept.rename(self.furnace_state)
+
+    def test_grant_state_lost_between_attempts_does_not_start_the_count_again(self):
+        wire, grant = Wire(), self.grant(count=1)
+        with Daemon(attempt(WRONG) + attempt(GOOD, WRONG)) as daemon:
+            self.graph(daemon)
+            self.step(wire, grant)
+            self.assert_waiting(self.graph(), 2)
+        self.lose_state_then_refuse(wire, grant)
+        self.assertIsNone(self.checkpoint(INTENT.format("a", 2)))
+        with self.assertRaisesRegex(Refused, "count is exhausted"):
+            self.step(wire, grant)
+        self.assertEqual(len(wire.verbs("submit")), 1)
+
+    def test_grant_state_lost_between_attempts_does_not_lift_a_revocation(self):
+        wire, grant = Wire(), self.grant(count=2)
+        with Daemon(attempt(WRONG) + attempt(GOOD, WRONG)) as daemon:
+            self.graph(daemon)
+            self.step(wire, grant)
+            self.assert_waiting(self.graph(), 2)
+        broker.revoke(grant, principal="controller")
+        self.lose_state_then_refuse(wire, grant)
+        with self.assertRaisesRegex(Refused, "revoked"):
+            self.step(wire, grant)
+        self.assertEqual(len(wire.verbs("submit")), 1)
+
+    def test_grant_state_lost_between_nodes_does_not_start_the_count_again(self):
+        wire = Wire()
+        with Daemon(attempt(GOOD) + [[write(GOOD, BASE, "b.py")], None]) as daemon:
+            raw = self.two_nodes(daemon.server.server_port, "b", after=["a"], furnace="python-tests")
+            self.graph(raw=raw)
+            grant = self.grant(count=1)
+            self.step(wire, grant)
+            self.assertEqual(self.graph()["detail"]["node"], "b")
+        self.lose_state_then_refuse(wire, grant)
+        with self.assertRaisesRegex(Refused, "count is exhausted"):
+            self.step(wire, grant)
         self.assertEqual(len(wire.verbs("submit")), 1)
 
     def test_a_grant_whose_state_folder_has_no_parent_is_refused_and_not_started_afresh(self):

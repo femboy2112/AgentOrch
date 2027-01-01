@@ -47,7 +47,7 @@ python -m harness resurrectio --state-dir "$STATE" resume RUN_ID
 
 The grant is a 0600 JSON file of the operator's with `schema`, `grant_id`, `principal` (the local account
 name), `campaign`, `furnace_principal`, `client_checkout`, `state_dir`, `repository`, `commit` (the pinned
-base), `profile`, `count` and `expires_at`; the [run packet](JOINED_RUN_PACKET.md) shows one.
+base), `profile`, `count` and `expires_at`; the [run packet](JOINED_RUN_PACKET.md) says what one holds.
 
 One `step` does one thing and exits: it sends the pending proposal through the
 [bound handoff](FURNACE_ADAPTER.md), or reads back the job it already sent. The sent commit is the pinned base
@@ -61,9 +61,16 @@ afterwards. `SIGKILL` cannot be caught: after one, see that no send client is st
 A failed job whose receipt did not come down stays `waiting`, and the next `step` asks for it again. If it
 never comes, `cancel RUN_ID` (not the broker's) ends the run.
 
-The grant's `state_dir` is what remembers sends, counts and revocations. If it no longer holds an operation the
-journal has recorded (a disk not mounted, a folder emptied or moved), `step` and `cancel` stop with an error and
-send and settle nothing. Put it back and run the step again.
+The grant's `state_dir` is what remembers sends, counts and revocations. Before a send, `step` looks there for every
+operation this run has recorded under this grant, of any node or attempt. If one is missing (a disk not mounted, a
+folder emptied, moved or restored from an old copy), it stops with an error and sends nothing. `cancel`, and a `step`
+that reads back, do the same for the operation in hand and settle nothing. Put the folder back and run the step again.
+
+The journal knows operations and nothing else. So these are **not** recovered from a lost folder, and nothing warns:
+
+- a revocation made while this run had recorded no operation under the grant, or after the copy that was restored.
+  Revoke again once the folder is back;
+- what another run sent under the same grant. Its count starts again. Give each run its own grant ID.
 
 If the R420 restarted after the job ended and before its result was collected, the job settles as `interrupted`.
 That says nothing about the candidate.

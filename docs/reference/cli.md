@@ -516,7 +516,8 @@ python -m harness queue
 
 ## `harness dashboard`
 
-Launch the AgentOrch control dashboard (execs `python -m dashboard`).
+Launch the AgentOrch control dashboard (execs `python -m dashboard`). Like every entry here but `resurrectio`, it drops
+`OLLAMA_API_KEY` from its environment, and so does each dispatch: no worker inherits it. The rest is inherited.
 
 ```
 python -m harness dashboard [--port PORT] [--browser]

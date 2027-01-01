@@ -118,7 +118,8 @@ The pin is one value, `furnace.CLIENT_PIN`: the commit, the SHA-256 over the nam
 `scripts/mycelium` (`client_digest`), the catalog digest and whether the client holds a submit to an admission
 cutoff. Before each use `ToadRemote` checks the commit, a clean `git status` and then the digest. Git alone is not
 enough: it can be told to overlook a changed file, and it does not name an ignored one. `preflight` checks the
-catalog against what the server reports. Python's own `__pycache__` is outside the digest.
+catalog against what the server reports. Python's own `__pycache__` is outside the digest, and the client is started
+with `-X pycache_prefix` on a folder that does not exist, so it reads no bytecode from beside the reviewed files.
 
 `furnace.CANDIDATE_CLIENT_PIN` is `8df5b858087fd7959137038cfc69556049b7048f` (client blob
 `3f07fb402f6bd4f85caece896559413712cbd34e`, catalog unchanged). **It is not on ToadstoolOS `main` as this is
