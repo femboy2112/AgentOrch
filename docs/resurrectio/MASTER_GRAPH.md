@@ -61,6 +61,13 @@ afterwards. `SIGKILL` cannot be caught: after one, see that no send client is st
 A failed job whose receipt did not come down stays `waiting`, and the next `step` asks for it again. If it
 never comes, `cancel RUN_ID` (not the broker's) ends the run.
 
+The grant's `state_dir` is what remembers sends, counts and revocations. If it no longer holds an operation the
+journal has recorded (a disk not mounted, a folder emptied or moved), `step` and `cancel` stop with an error and
+send and settle nothing. Put it back and run the step again.
+
+If the R420 restarted after the job ended and before its result was collected, the job settles as `interrupted`.
+That says nothing about the candidate.
+
 A new send happens only while the run is `waiting_for_broker`. Revocation, expiry, a cancelled run and a
 passed run deadline each stop it. None stops reading back a job
 already sent. A revocation that arrives after the client has answered `ready` may miss that send: cancel it.

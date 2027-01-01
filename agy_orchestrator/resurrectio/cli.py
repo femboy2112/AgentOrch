@@ -47,6 +47,8 @@ def main(argv=None):
     clear.add_argument("--confirm-quiescent", action="store_true", required=True)
     args = parser.parse_args(argv)
     try:
+        if not args.state_dir.parent.is_dir():  # an empty state would forget every run, so none is started
+            raise Refused("the state directory's parent does not exist: is its disk mounted?")
         state = private_dir(args.state_dir)
         if args.command == "doctor":
             Sandbox(state).probe()

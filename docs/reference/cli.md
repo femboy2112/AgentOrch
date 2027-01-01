@@ -206,7 +206,7 @@ step/draft code-generation effort. `--architect-effort` is an alias that overrid
 |---|---|---|---|
 | `--web-search` | flag | off | Enable codex web search (`-c tools.web_search=true`) for accuracy. |
 | `--mission-critical` | flag | off | Prepend a catastrophic-failure-focused preamble to the critic prompt (adversarial); more exhaustive, severity-prioritized review. Implies `--reconcile` and `fail` disposition unless overridden. |
-| `--out-dir` | `PATH` | AgentOrch repo root | Directory the worker writes into (its cwd). Set when invoking AgentOrch from another repo. The snapshot diff and changed-files list follow this path. |
+| `--out-dir` | `PATH` | AgentOrch repo root | Directory the worker writes into (its cwd). Set when invoking AgentOrch from another repo. The snapshot diff and changed-files list follow this path. A relative path means the caller's folder, also for a queued job. It is created if missing, but its parent must exist. |
 
 ### Git PR mode
 
@@ -247,7 +247,7 @@ in-process dispatch. With a broker reachable, the default AUTO path routes to it
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--queue` | off | Submit to a running broker (`harness serve`) instead of running in-process; error if no broker is reachable. The broker drains jobs at a concurrency cap of 2, keeping the two live lines off the same provider account pool. |
+| `--queue` | off | Submit to a running broker (`harness serve`) instead of running in-process; error if no broker is reachable. The job runs with the broker's environment, and a `--notify-cmd` starts in the broker's folder: name its files by absolute path. The broker drains jobs at a concurrency cap of 2, keeping the two live lines off the same provider account pool. |
 | `--direct` | off | Force a local in-process dispatch even if a broker is running. |
 | `--detach` | off | With broker routing: submit the job, print its id, and exit (don't wait). Track with `harness queue`. Incompatible with `--direct`. |
 

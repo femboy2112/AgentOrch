@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import os
 
 import pytest
 
@@ -314,6 +315,60 @@ def test_queued_do_job_reaches_dispatch_async(monkeypatch, tmp_path):
     asyncio.run(run())
     assert calls == ["hello world"]
     assert [j["status"] for j in queue.snapshot()] == ["done"]
+
+
+def test_a_relative_out_dir_and_plan_mean_the_callers_folder(monkeypatch, tmp_path):
+    """The broker runs the job from its own folder, so the paths leave here absolute."""
+    sent = []
+    monkeypatch.setattr(cli.broker_client, "is_running", lambda *a, **k: True)
+    monkeypatch.setattr(cli.broker_client, "submit",
+                        lambda instruction, kwargs, pools: sent.append(kwargs) or "J")
+    caller = tmp_path / "the caller"
+    (caller / "target").mkdir(parents=True)
+    (caller / "link").symlink_to("target")
+    (caller / "plan.json").write_text('["one step"]')
+    monkeypatch.chdir(caller)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for given, meant in (("target", caller / "target"), (".", caller), ("../the caller", caller),
+                         ("link", caller / "target"), ("~/the caller", caller),
+                         (str(caller / "target"), caller / "target")):
+        assert cli.main(["do", "hi", "--queue", "--detach", "--out-dir", given]) == 0
+        assert sent[-1]["out_dir"] == str(meant.resolve())
+    assert cli.main(["do", "hi", "--queue", "--detach", "--mode", "master", "--plan", "plan.json"]) == 0
+    assert sent[-1]["plan_source"] == str((caller / "plan.json").resolve())
+    assert sent[-1]["out_dir"] is None  # not asked for: still AgentOrch's own root
+
+
+def test_a_queued_job_with_a_relative_out_dir_fails_and_is_not_run(tmp_path):
+    """One saved by an older CLI, or sent by another client: nobody here knows its caller's folder."""
+    queue, ran = JobQueue(tmp_path / "queue.json"), []
+    queue.submit("old", {"mode": "direct", "out_dir": "target"}, [])
+    queue.submit("new", {"mode": "direct", "out_dir": str(tmp_path)}, [])
+
+    async def fake_dispatch(**kwargs):
+        ran.append(kwargs["instruction"])
+        return {"success": True}
+
+    async def run():
+        broker = Broker(queue, dispatch_fn=fake_dispatch)
+        for _ in range(2):
+            await broker._launch(queue.oldest_queued())
+        await asyncio.gather(*broker._running_tasks)
+
+    asyncio.run(run())
+    assert ran == ["new"]
+    assert {job["instruction"]: job["status"] for job in queue.snapshot()} == {"old": "failed", "new": "done"}
+    [failed] = [job for job in queue.snapshot() if job["status"] == "failed"]
+    assert "relative out_dir 'target'" in failed["result"]["error"]
+
+
+def test_no_worker_started_by_the_cli_can_inherit_the_ollama_key(monkeypatch):
+    seen = []
+    monkeypatch.setenv("OLLAMA_API_KEY", "fixture-not-a-key")
+    monkeypatch.setattr(cli, "dispatch",
+                        lambda *a, **k: seen.append("OLLAMA_API_KEY" in os.environ) or _result())
+    assert cli.main(["do", "hi", "--direct"]) == 0
+    assert seen == [False]
 
 
 def test_do_detach_incompatible_with_direct(monkeypatch):

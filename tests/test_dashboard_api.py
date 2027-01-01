@@ -148,6 +148,10 @@ def test_dashboard_api_dispatch_and_sse(tmp_path: Path, monkeypatch):
     assert dispatch_calls
     assert dispatch_calls[-1]["out_dir"] == str(tmp_path / "target-repo")
 
+    # A browser has no folder of its own, so a relative path would mean the server's.
+    relative = client.post("/api/dispatch", json={"instruction": "stub run", "out_dir": "target-repo"})
+    assert relative.status_code == 400
+
     live = client.get("/api/live")
     assert live.status_code == 200
     assert isinstance(live.json()["running"], list)

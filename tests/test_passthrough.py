@@ -192,6 +192,16 @@ def test_session_create_resume_native_raw_prompt_and_codex_transcript(monkeypatc
     assert codex_session.provider_session_id is None
 
 
+def test_out_dir_reaches_the_worker_absolute(monkeypatch, tmp_path):
+    agent = _agent_class("Claude")(prompt="p")
+    monkeypatch.setattr(roles, "build_role_agent", lambda *_args, **_kwargs: agent)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    for given in ("~/repo", "repo", str(tmp_path / "repo")):
+        _run(passthrough.run_turn("p", provider_chain=["claude"], out_dir=given, capture=False))
+        assert agent.cwd == str((tmp_path / "repo").resolve())
+
+
 def test_session_round_trip_persists_provider_session_id_atomically():
     session = passthrough.PassthroughSession(
         session_id="My Session",

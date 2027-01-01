@@ -1822,19 +1822,16 @@ async def dispatch_async(
     # Where the worker actually writes files. Default = AgentOrch repo root,
     # which preserves the prior behaviour exactly.
     work_dir = Path(out_dir).expanduser().resolve() if out_dir else PROJECT_ROOT
-    work_dir.mkdir(parents=True, exist_ok=True)
+    if not work_dir.parent.is_dir():
+        # A typo or a disk that is not mounted. Making the whole path would hand the worker an empty tree.
+        raise ValueError(f"--out-dir {work_dir}: its parent folder does not exist (is its disk mounted?)")
+    work_dir.mkdir(exist_ok=True)
 
     run_id = run_id or _dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
     run_dir = RUNS_DIR / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     events_path = run_dir / "events.jsonl"
     events_path.touch()
-    # Record the dispatching PID as a run artifact, so a killed run can be told
-    # from a live one by hand. Nothing here reads it. Best-effort; never fatal.
-    try:
-        (run_dir / "run.pid").write_text(str(os.getpid()), encoding="utf-8")
-    except Exception:
-        pass
 
     # --git-pr preflight + worktree setup (docs/git-pr-mode-design.md). Run on an
     # isolated git worktree + temp branch so the operator's checkout never moves

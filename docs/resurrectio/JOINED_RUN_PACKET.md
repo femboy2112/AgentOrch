@@ -3,6 +3,9 @@
 **NOT RUN.** No cloud call, no Furnace job and no R420 contact has been made for this. Everything behind it is
 fixture evidence. A yes covers this one run: one run ID, one job. It does not cover a second try.
 
+The question, to be asked once every HOLD below is closed: **May `joined-live-1` run once, as this page says: one
+synthetic task, at most 16 calls to `deepseek-v4.1-flash:1214-cloud` and one 60 s job on the R420?**
+
 ## What it does
 
 A synthetic task: `main.py` prints `UNQUALIFIED` and must instead read one line, strip it, upper-case it and
@@ -39,6 +42,8 @@ say no.
 - Reported tokens (prompt and output): the session stops past 98,304, **196,608** in all. The count is checked
   after a reply, so the last reply can pass it. Missing usage is recorded as unknown.
 - Time: 150 s per session and **600 s** for the whole run from the first `run`, the job and your typing included.
+- Money: no price is on record here. The calls count against the plan of the signed-in Ollama account. The token
+  ceilings above are the only limit this code enforces.
 - Furnace jobs: **one**. With count 1, a repair after a rejection is proposed but cannot be sent. Its session
   still runs, so a rejected first candidate can cost the second 8 calls.
 
@@ -50,22 +55,29 @@ say no.
 - To the R420, over the job-only route: the committed tree (`main.py` as the model left it and
   `tests/test_main.py`), the job ID, the recipe, its parameter and the 60 s limit, then the usual status and
   collect requests. `collect --keep` leaves a result copy on the server until you remove it.
+  If the R420's own automatic copies are on, the result also goes to the boot stick and to the R420's folder on
+  the NAS.
+- The daemon holds its own login. This run reads no Ollama key and passes none to any child.
 
 ## Before it can run (each one is a HOLD)
 
 1. This work reviewed and on `main`.
-2. The ToadstoolOS admission cutoff reviewed and on `main`, a server with it running on the R420, and the
-   AgentOrch client pin moved to it by a reviewed change ([adapter notes](FURNACE_ADAPTER.md)). The pin is
-   protected and has **not** been moved. Today the broker answers `reviewed_admission_cutoff_required` before it
+2. RC.9 installed and running on the R420: RC.8 has no admission cutoff. Then the AgentOrch client pin moved to
+   the client of that release, by the one reviewed change and under the five conditions in the
+   [adapter notes](FURNACE_ADAPTER.md#the-client-pin-and-the-candidate-that-is-not-adopted). The pin is protected
+   and has **not** been moved. Today the broker answers `reviewed_admission_cutoff_required` before it
    counts or records anything, and sends nothing.
-3. The job-only Furnace principal enrolled, ownership enforced, `doctor` and `ready` passing.
+3. The job-only Furnace principal enrolled, ownership enforced, `doctor` and `ready` passing. Job keys are gone
+   after each restart, so this comes after the RC.9 one.
 4. On the laptop: `doctor` and `scripts/resurrectio_preflight.py` pass, the daemon is signed in and lists the
    exact tag, and nothing else is using the daemon.
 5. The R420 is up and the physical lab protocol is followed for that window.
 
 ## Commands
 
-`BASE` and `STATE` are private directories on a durable local disk, outside any checkout.
+`BASE` and `STATE` are private directories on a durable local disk, outside any checkout: absolute, no links, no
+`~`, and mounted. Make `BASE` yourself (`mkdir -m 700`). The broker refuses a state folder whose parent is missing,
+or one that no longer holds an operation it has recorded.
 
 ```sh
 python scripts/resurrectio_fixture.py --joined --id joined-live-1 --output "$BASE/joined"
