@@ -96,8 +96,18 @@ def test_out_dir_pins_agent_cwd(tmp_path, monkeypatch):
     )
     assert result.success is True
     assert _StubAgent.constructed[0].cwd == str(target.resolve())
-    # out_dir is created on demand so workers can't fail on missing parents.
+    # out_dir itself is created on demand.
     assert target.exists() and target.is_dir()
+
+
+def test_out_dir_under_a_missing_parent_is_refused(tmp_path, monkeypatch):
+    """A typo or a disk that is not mounted: no worker may be given an empty tree in its place."""
+    monkeypatch.setattr(dispatch_mod, "RUNS_DIR", tmp_path / "runs")
+    gone = tmp_path / "not-mounted"
+    with pytest.raises(ValueError, match="parent folder does not exist"):
+        dispatch_mod.dispatch("noop", mode="direct", generator_chain=["codex"], out_dir=gone / "repo")
+    assert _StubAgent.constructed == []
+    assert not gone.exists() and not (tmp_path / "runs").exists()
 
 
 def test_run_artifacts_stay_under_runs_dir_even_with_out_dir(tmp_path, monkeypatch):

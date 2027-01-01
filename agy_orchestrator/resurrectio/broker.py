@@ -107,7 +107,7 @@ def revoke(grant: JobGrant, *, principal: str) -> dict:
     """No further send under this grant ID. It takes no lock, so it works while a step is waiting."""
     if principal != grant.principal:
         raise Refused("wrong principal for this grant")
-    private_dir(grant.state_dir)
+    furnace.private_directory(grant.state_dir)
     path = _revocation(grant)
     path.parent.mkdir(mode=0o700, exist_ok=True)
     furnace.save_record(path, {"revoked": True})
@@ -138,7 +138,7 @@ def _held(state: Path, run_id: str, grant: JobGrant, principal: str):
     """The run and the grant's state, each under its lock, so no graph or second broker moves them."""
     if principal != grant.principal:
         raise Refused("wrong principal for this grant")
-    private_dir(grant.state_dir)
+    furnace.private_directory(grant.state_dir)
     for other in (state, grant.repository):
         if grant.state_dir.is_relative_to(other) or other.is_relative_to(grant.state_dir):
             raise Refused("broker state must be separate from run state and source")
@@ -245,9 +245,21 @@ class _LastCheck:
         return reply
 
 
-def _sent(op: furnace.Operation) -> bool:
-    """The adapter writes this record before it launches a send, so without it nothing was sent."""
-    return os.path.lexists(op.state_dir / f"{op.job_id}.json")
+def _sent(intent: dict) -> bool:
+    """The adapter writes this record before it launches a send, so without it nothing was sent. That holds only
+    in the folder that counted the operation, which was done before the intent: an emptied, moved or unmounted
+    one says nothing."""
+    op = furnace.Operation.load(intent["operation"])
+    if os.path.lexists(op.state_dir / f"{op.job_id}.json"):
+        return True
+    ledger = op.state_dir / "grants" / f"{intent['grant_id']}.json"
+    try:
+        counted = op.job_id in furnace.decode(furnace.file_bytes(ledger, furnace.MAX_JSON))["used"]
+    except FileNotFoundError:
+        counted = False
+    if not counted:
+        raise Uncertain("the grant state does not hold this operation: is its disk mounted? It may have been sent")
+    return False
 
 
 def _settle(journal, node_id: str, attempt: int, intent: dict | None, result: dict) -> dict:
@@ -290,7 +302,7 @@ def step(state: Path, run_id: str, grant: JobGrant, *, principal: str, client=No
         if settled is not None:
             return {"status": "settled", "job": settled["status"], "reason": settled["reason"]}
         intent = journal.get(INTENT.format(node.id, attempt))
-        if intent is not None and _sent(furnace.Operation.load(intent["operation"])):
+        if intent is not None and _sent(intent):
             # Reconciliation needs no live grant: revoking or expiry stops sends, not reading back.
             handoff = _handoff_grant(intent)
             client = client or furnace.ToadRemote(handoff.operation)
@@ -324,7 +336,7 @@ def cancel(state: Path, run_id: str, grant: JobGrant, *, principal: str, client=
         if journal.get(SETTLED.format(node.id, attempt)) is not None:
             return {"status": "idle"}
         intent = journal.get(INTENT.format(node.id, attempt))
-        if intent is None or not _sent(furnace.Operation.load(intent["operation"])):
+        if intent is None or not _sent(intent):
             _, commit = _candidate_repository(journal, task, node, record)
             return _settle(journal, node.id, attempt, None,
                            {"status": "cancelled", "reason": "cancelled_before_send", "commit": commit})

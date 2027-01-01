@@ -336,7 +336,7 @@ async def run_turn(
             fork_session=False,
         )
         if out_dir is not None:
-            agent.cwd = out_dir
+            agent.cwd = str(Path(out_dir).expanduser().resolve())
         if event_callback is not None:
             agent.event_callback = event_callback
 

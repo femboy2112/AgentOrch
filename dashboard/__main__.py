@@ -14,7 +14,10 @@ Pass ``--browser`` to opt in to opening the page in the default browser.
 from __future__ import annotations
 
 import argparse
+import os
 import webbrowser
+
+from agy_orchestrator.core.agents.ollama_worker import KEY_VARIABLE
 
 
 def _parse_args() -> argparse.Namespace:
@@ -37,6 +40,7 @@ def _parse_args() -> argparse.Namespace:
 
 def main() -> int:
     args = _parse_args()
+    os.environ.pop(KEY_VARIABLE, None)  # no worker dispatched from here uses it, so none inherits it
     try:
         import uvicorn
     except Exception as exc:

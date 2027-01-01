@@ -1,11 +1,13 @@
 import argparse
 import asyncio
 import logging
+import os
 
 from agy_orchestrator.core.agents.agy_agent import AgyAgent
 from agy_orchestrator.core.agents.claude_agent import ClaudeAgent
 from agy_orchestrator.core.agents.codex_agent import CodexAgent
 from agy_orchestrator.core.agents.grok_agent import GrokAgent
+from agy_orchestrator.core.agents.ollama_worker import KEY_VARIABLE
 from agy_orchestrator.core.agent import install_process_cleanup_handlers
 from agy_orchestrator.core.reaper import install_hardkill_reaper
 from agy_orchestrator.core.profile import UserProfile
@@ -135,6 +137,7 @@ async def run_chain(args, profile):
 
 
 def main():
+    os.environ.pop(KEY_VARIABLE, None)  # no worker started here uses it, so none inherits it
     # Reap spawned worker trees on an external kill of this process (SIGTERM/SIGHUP/
     # atexit); SIGKILL is covered by the worker cgroup hard-kill reaper.
     install_process_cleanup_handlers()

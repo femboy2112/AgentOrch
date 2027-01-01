@@ -91,6 +91,8 @@ async def _run_dispatch(request: Request, run_id: str, payload: DispatchRequest)
 async def create_dispatch(payload: DispatchRequest, request: Request) -> dict:
     if not payload.instruction.strip():
         raise HTTPException(status_code=400, detail="instruction must be non-empty")
+    if payload.out_dir and not Path(payload.out_dir).expanduser().is_absolute():
+        raise HTTPException(status_code=400, detail="out_dir must be an absolute path")
 
     run_id = dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
     state = request.app.state.dashboard
