@@ -90,7 +90,8 @@ python scripts/resurrectio_joined_run.py --check --base "$BASE" --client-checkou
 After the yes, the second command again with `--live` in place of `--check`.
 
 - `--rehearse` is the same code over the test fixtures: a scripted model on loopback and a stand-in for the client and
-  the R420. No network. It shows the sequence, and nothing about the cloud, the real client or her. **NOT RUN** yet.
+  the R420. No network. It shows the sequence, and nothing about the cloud, the real client or her. Run on
+  the laptop on 2027-01-01 at 03a5269: exit 0, `green_unread`, two scripted model calls, one stand-in job.
 - `--check` closes the holds before the owner is asked. It sends the R420 `doctor` and `ready`, asks the local daemon
   for its tags and starts nothing. Run it as often as needed.
 - `--live` makes the same checks again and starts only if all of them pass: fixture, grant, `run`, `broker step` every

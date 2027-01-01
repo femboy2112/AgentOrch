@@ -24,13 +24,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))  # this checkout's code, not an installed copy
 
-from agy_orchestrator.core.agents.ollama_worker import DEFAULT_MODEL, KEY_VARIABLE, OllamaClient  # noqa: E402
+from agy_orchestrator.core.agents.ollama_worker import (  # noqa: E402
+    DEFAULT_MODEL,
+    KEY_VARIABLE,
+    OllamaClient,
+)
 from agy_orchestrator.execution import furnace  # noqa: E402
 from agy_orchestrator.resurrectio import broker, cli, runtime  # noqa: E402
 from agy_orchestrator.resurrectio.joined import MAX_ATTEMPTS, PROFILES, WAITING  # noqa: E402
 from agy_orchestrator.resurrectio.spec import Task, load_json, regular_bytes  # noqa: E402
 from scripts.resurrectio_fixture import NORMALIZE_SOLUTION, prepare_joined  # noqa: E402
-from scripts.resurrectio_preflight import check_cgroup, check_platform, check_sandbox, check_state  # noqa: E402
+from scripts.resurrectio_preflight import (  # noqa: E402
+    check_cgroup,
+    check_platform,
+    check_sandbox,
+    check_state,
+)
 
 RUN_ID = "joined-live-1"
 NODE, PROFILE = "normalize", "python-tests"
