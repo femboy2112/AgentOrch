@@ -35,9 +35,12 @@ def main(argv=None):
         if command == "status":
             child.add_argument("--events", action="store_true")
     broker = commands.add_parser("broker", help="operator broker for a graph node's Furnace job")
-    broker.add_argument("action", choices=("step", "cancel", "revoke"))
-    broker.add_argument("--grant", required=True, type=Path, help="private operator job grant")
-    broker.add_argument("id", nargs="?")
+    actions = broker.add_subparsers(dest="action", required=True)
+    for action in ("step", "cancel", "revoke"):  # one parser each: the run ID may follow --grant
+        child = actions.add_parser(action)
+        child.add_argument("--grant", required=True, type=Path, help="private operator job grant")
+        if action != "revoke":
+            child.add_argument("id")
     commands.add_parser("doctor", help="probe local kernel isolation without inference")
     commands.add_parser("work", help="process one queued job in submission order")
     clear = commands.add_parser("clear-inference", help="clear abandoned inference after checking the daemon")
@@ -63,7 +66,7 @@ def main(argv=None):
                 print(json.dumps(info, sort_keys=True))
             return 0
         if args.command == "broker":
-            code, result = broker_command(state, args.action, args.grant, args.id)
+            code, result = broker_command(state, args.action, args.grant, getattr(args, "id", None))
             print(json.dumps(result, sort_keys=True))
             return code
         manifest = None

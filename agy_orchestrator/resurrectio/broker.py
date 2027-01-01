@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import os
 import pwd
+import signal
 import subprocess
 import tarfile
 import tempfile
@@ -268,7 +269,11 @@ def _reconcile(journal, node_id, attempt, intent, client, binding) -> dict:
     """Read back the one operation sent: status, then a checked collect once it has ended."""
     op = furnace.Operation.load(intent["operation"])
     result = furnace.run(op, "collect", client, binding=binding)
-    if result.get("refusal") or (result["status"] in ENDED and result.get("reason") != "checked_collect_failed"):
+    # A receipt that did not come down is asked for again. For a failed job it decides whether a repair
+    # may follow; a job that is not judged needs none.
+    again = result.get("reason") == "checked_collect_failed" or (
+        result["status"] == "task_failed" and result.get("reason") == "no_collected_receipt")
+    if result.get("refusal") or (result["status"] in ENDED and not again):
         return _settle(journal, node_id, attempt, intent, result)
     return {"status": "waiting", "job": result["status"], "reason": result.get("reason"),
             "operation_id": op.job_id}
@@ -333,17 +338,31 @@ def cancel(state: Path, run_id: str, grant: JobGrant, *, principal: str, client=
         return _reconcile(journal, node.id, attempt, intent, client, binding)
 
 
+@contextlib.contextmanager
+def _interruptible():
+    """A kill or a closed terminal reaches the adapter as an interrupt, so it kills its client. That client
+    has its own session: left running, it could place the job after the broker and its locks are gone."""
+    def interrupt(_signum, _frame):
+        raise KeyboardInterrupt
+
+    previous = {number: signal.signal(number, interrupt) for number in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+
 def command(state: Path, action: str, grant_path: Path, run_id: str | None) -> tuple[int, dict]:
     """The operator's command line. The client is always the pinned adapter client."""
     try:
-        grant = load_grant(grant_path)
-        if action == "revoke":
-            return 0, revoke(grant, principal=principal_name())
-        if run_id is None:
-            raise Refused("this action needs a run ID")
-        result = (step if action == "step" else cancel)(state, run_id, grant, principal=principal_name())
+        with _interruptible():
+            grant = load_grant(grant_path)
+            if action == "revoke":
+                return 0, revoke(grant, principal=principal_name())
+            result = (step if action == "step" else cancel)(state, run_id, grant, principal=principal_name())
     except furnace.FurnaceError as exc:
         return 1, {"status": exc.status, "reason": exc.reason}
-    except (subprocess.SubprocessError, tarfile.TarError):
+    except (subprocess.SubprocessError, tarfile.TarError, KeyboardInterrupt):
         return 1, {"status": "unavailable", "reason": "local_operation_interrupted_or_unreadable"}
     return int(result["status"] not in {"idle", "settled", "waiting"}), result
