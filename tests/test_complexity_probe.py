@@ -1,7 +1,12 @@
+import math
+
+import pytest
+
 from agy_orchestrator.execution import complexity_probe
 from agy_orchestrator.execution.complexity_probe import (
     ComplexityResult,
     check_budget,
+    classify,
     measure_scaling,
 )
 
@@ -66,8 +71,25 @@ def test_linear_reference_lands_in_linear_bucket():
         warmup=1,
     )
 
-    assert result.label == "O(n)"
+    # n and n log n are inside the noise of a wall clock (see the module's notes), so a
+    # live run may land on either. The exact labels are held by the clock-free test below.
+    assert result.label in {"O(n)", "O(n log n)"}
     assert 0.7 <= result.exponent <= 1.4
+
+
+@pytest.mark.parametrize("cost, label", [
+    (lambda n: 1.0, "O(1)"),
+    (lambda n: n, "O(n)"),
+    (lambda n: n * math.log2(n), "O(n log n)"),
+    (lambda n: n ** 2, "O(n^2)"),
+    (lambda n: n ** 3, "O(n^3)"),
+    (lambda n: n ** 4, "super-polynomial"),
+])
+def test_exact_costs_get_their_exact_label(cost, label):
+    sizes = [8_000, 16_000, 32_000, 64_000, 128_000]
+    _exponent, r2, found = classify([(n, cost(n) * 1e-9) for n in sizes])
+    assert found == label
+    assert r2 > 0.999 or label == "O(1)"
 
 
 def test_builtin_sort_exposes_c_backed_nlogn_work():

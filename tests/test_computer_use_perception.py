@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import time
 from pathlib import Path
 from typing import Any, Dict, Generator
@@ -37,6 +38,20 @@ def _has_tools() -> bool:
     return all(shutil.which(t) for t in ("Xvfb", "xclock", "wmctrl", "xwininfo", "xprop", "scrot", "tesseract"))
 
 
+def _wait_for_xclock(env: Dict[str, str], limit: float = 20.0) -> None:
+    """Wait until the clock's window is on the screen; a loaded machine needs longer than an idle one.
+
+    xwininfo is asked directly, so a collector that misses the window still fails its own test.
+    """
+    end = time.monotonic() + limit
+    while time.monotonic() < end:
+        out = subprocess.run(["xwininfo", "-name", "xclock"], env=env, capture_output=True, text=True, timeout=10)
+        if out.returncode == 0 and "IsViewable" in out.stdout:
+            return
+        time.sleep(0.05)
+    pytest.fail(f"xclock did not show a window within {limit:.0f} s")
+
+
 @pytest.fixture
 def xvfb() -> Generator[Dict[str, Any], None, None]:
     if not _has_tools():
@@ -50,7 +65,7 @@ def xvfb() -> Generator[Dict[str, Any], None, None]:
     try:
         xv = sup.spawn_isolated_display(IsolatedDisplaySpec(display=d, screen="640x480x24"))
         sup.spawn(["xclock", "-geometry", "100x100+5+5"], display_scope="isolated", no_shell=True, isolated_display=d, env=env)
-        time.sleep(0.65)
+        _wait_for_xclock(env)
         yield {"display": d, "env": env, "sup": sup, "root": xv.root_id}
     finally:
         try:
