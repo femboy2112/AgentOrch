@@ -681,7 +681,7 @@ class AgentInstance(ABC):
     # The configured ``model``/``effort`` can be an INTERNAL ALIAS that the
     # CLI command-builder rewrites before exec (e.g. codex maps "standard" ->
     # gpt-5.3-codex-spark and "max" -> reasoning_effort=xhigh). An observer
-    # (telegram/dashboard/meta) that prints the raw alias shows the operator
+    # (dashboard/meta) that prints the raw alias shows the operator
     # something they didn't pick and can't recognise. These resolvers surface
     # the value the CLI will ACTUALLY run with. The base is identity; only the
     # providers that alias override the classmethods.

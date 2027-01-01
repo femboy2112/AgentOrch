@@ -1,20 +1,15 @@
-"""Codex model/effort are surfaced to Telegram as the RESOLVED identity.
+"""Codex model/effort are surfaced as the RESOLVED identity.
 
 The codex config carries internal aliases ("standard" -> gpt-5.3-codex-spark,
 "max" -> reasoning_effort=xhigh) that the command-builder rewrites before exec.
 An observer that printed the raw alias showed the operator a model they didn't
 pick and couldn't recognise ("codex spun up · standard · high"). These tests pin
-that every Telegram surface now shows the model codex ACTUALLY runs:
-
-  * the canonical worker spin-up line (via the agent's effective_* resolvers),
-  * the adversarial ✍️ Draft line (now incl. effort), and
-  * the live pinned status card (worker + model/effort, not just the role).
+that the agent's effective_* resolvers name what codex ACTUALLY runs.
 """
 from agy_orchestrator.core.agents.agy_agent import AgyAgent
 from agy_orchestrator.core.agents.codex_agent import CodexAgent
 from agy_orchestrator.core.agents.grok_agent import GrokAgent
 from agy_orchestrator.core.agents.fallback_agent import make_fallback_agent
-from harness import telegram as tg
 
 
 # --------------------------------------------------------------------------- #
@@ -61,102 +56,3 @@ def test_fallback_agent_non_codex_lead_passthrough():
     inst = fb(prompt="", model="pro", effort="high")
     assert inst.effective_model() == "pro"
     assert inst.effective_effort() == "high"
-
-
-# --------------------------------------------------------------------------- #
-# Telegram spin-up line (top-level model/effort stamped by the bus)
-# --------------------------------------------------------------------------- #
-def _spinup(worker, model, effort, detail=None):
-    return {
-        "ts": 1.0, "run_id": "R", "worker": worker, "model": model,
-        "effort": effort, "branch": None, "kind": "lifecycle",
-        "data": {"event": "agent_started", "detail": detail if detail is not None else {}},
-    }
-
-
-def test_spinup_renders_resolved_codex_model():
-    out = tg.render_event(_spinup("codex", "gpt-5.3-codex-spark", "high"), verbosity="normal")
-    assert "gpt-5.3-codex-spark" in out and "high" in out
-    assert "standard" not in out
-
-
-# --------------------------------------------------------------------------- #
-# Adversarial ✍️ Draft line now carries effort, not just model
-# --------------------------------------------------------------------------- #
-def _draft(model, effort):
-    return {
-        "ts": 1.0, "run_id": "R", "kind": "lifecycle",
-        "data": {"event": "orchestration_transition", "orchestration": {
-            "workflow": "master", "phase": "adversarial", "action": "iteration_started",
-            "iteration": 1, "iteration_total": 5, "model": model, "effort": effort,
-        }},
-    }
-
-
-def test_draft_line_includes_model_and_effort():
-    out = tg.render_event(_draft("gpt-5.3-codex-spark", "high"), verbosity="normal")
-    assert "Draft" in out
-    assert "gpt-5.3-codex-spark" in out
-    assert "high" in out  # effort was previously dropped
-
-
-def test_draft_line_model_only_when_no_effort():
-    out = tg.render_event(_draft("grok-build", None), verbosity="normal")
-    assert "grok-build" in out
-
-
-# --------------------------------------------------------------------------- #
-# Live status card: worker + model/effort, not just the role
-# --------------------------------------------------------------------------- #
-def _state_after_spinup(worker, model, effort, role="draft"):
-    st = tg.BuildState("RUN-123456", "master")
-    st.run_start_ts = 0.0
-    detail = {"role": role} if role else {}
-    st.update(_spinup(worker, model, effort, detail=detail))
-    return st
-
-
-def test_buildstate_tracks_active_worker_model_effort():
-    st = _state_after_spinup("codex", "gpt-5.3-codex-spark", "high")
-    assert st.active_worker == "codex"
-    assert st.active_model == "gpt-5.3-codex-spark"
-    assert st.active_effort == "high"
-
-
-def test_buildstate_ignores_per_turn_string_detail_noise():
-    # A per-turn adapter event (str detail) must NOT churn the live identity.
-    st = _state_after_spinup("codex", "gpt-5.3-codex-spark", "high")
-    st.update(_spinup("codex", "gpt-5.3-codex-spark", "high", detail="turn.started"))
-    assert st.active_worker == "codex"  # unchanged, no crash
-
-
-def test_buildstate_skips_orchestrator_identity():
-    # The orchestrator/run-monitor publishers carry n/a — never adopt them as the
-    # "running" worker.
-    st = tg.BuildState("RUN-123456", "master")
-    st.run_start_ts = 0.0
-    st.update(_spinup("orchestrator", "n/a", "n/a"))
-    assert st.active_worker == ""
-
-
-def test_status_card_shows_worker_and_resolved_model():
-    st = _state_after_spinup("codex", "gpt-5.3-codex-spark", "high")
-    card = tg.render_status_card(st)
-    assert "codex" in card
-    assert "gpt-5.3-codex-spark/high" in card
-    assert "standard" not in card
-
-
-def test_status_card_grok_has_no_trailing_slash():
-    # grok has no effort — the model/effort chip must not render a dangling "/".
-    st = _state_after_spinup("grok", "grok-build", "n/a", role="")
-    card = tg.render_status_card(st)
-    assert "grok-build" in card
-    assert "grok-build/" not in card
-
-
-def test_status_card_running_when_no_identity_yet():
-    st = tg.BuildState("RUN-123456", "master")
-    st.run_start_ts = 0.0
-    card = tg.render_status_card(st)
-    assert "running" in card

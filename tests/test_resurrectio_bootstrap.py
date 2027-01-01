@@ -172,7 +172,7 @@ class HarnessTests(unittest.IsolatedAsyncioTestCase):
                                               "AGY_LIVE_LEDGER": "off", "AGY_WORKER_PYTEST_XDIST": "0"}):
             result = await dispatch_async("Write result.txt", mode="feedback", out_dir=root,
                 test_cmd=f'{sys.executable} -c "from pathlib import Path; assert Path(\'result.txt\').is_file() and Path(\'result.txt\').read_text()==\'expected\'"',
-                max_iterations=1, telegram_enabled=False)
+                max_iterations=1)
             self.assertTrue(result.success, result.error)
             self.assertEqual(result.quality["acceptance"], "fixture_verified_review_required")
             self.assertEqual((Path(root) / "result.txt").read_text(), "expected")
@@ -184,7 +184,7 @@ class HarnessTests(unittest.IsolatedAsyncioTestCase):
             os.environ, {"AGY_OLLAMA_ONLY": "1", "AGY_OLLAMA_PORT": str(daemon.port), "AGY_LIVE_LEDGER": "off"}
         ):
             result = await dispatch_async("Write result", mode="feedback", out_dir=root,
-                test_cmd=f'{sys.executable} -c "assert False"', max_iterations=1, telegram_enabled=False)
+                test_cmd=f'{sys.executable} -c "assert False"', max_iterations=1)
             self.assertFalse(result.success)
             self.assertEqual(result.quality["acceptance"], "not_accepted")
 
@@ -193,7 +193,7 @@ class HarnessTests(unittest.IsolatedAsyncioTestCase):
             os.environ, {"AGY_OLLAMA_ONLY": "1", "AGY_OLLAMA_PORT": str(daemon.port), "AGY_LIVE_LEDGER": "off"}
         ):
             result = await dispatch_async("Write result", mode="feedback", out_dir=root,
-                test_cmd=f'{sys.executable} -c "assert True"', telegram_enabled=False)
+                test_cmd=f'{sys.executable} -c "assert True"')
             self.assertFalse(result.success)
             self.assertEqual(daemon.requests, [])
 
@@ -203,8 +203,7 @@ class HarnessTests(unittest.IsolatedAsyncioTestCase):
             turn('["Read the code", "Implement the requested feature"]')
         ]) as daemon, patch.dict(os.environ, {"AGY_OLLAMA_ONLY": "1", "AGY_OLLAMA_PORT": str(daemon.port),
                                              "AGY_LIVE_LEDGER": "off"}):
-            result = await dispatch_async("Plan a change", mode="master", plan_only=True, out_dir=root,
-                                          telegram_enabled=False)
+            result = await dispatch_async("Plan a change", mode="master", plan_only=True, out_dir=root)
             self.assertTrue(result.success, result.error)
             self.assertFalse((Path(root) / "bad.txt").exists())
             names = [t["function"]["name"] for t in daemon.requests[0]["tools"]]
@@ -224,8 +223,7 @@ class HarnessTests(unittest.IsolatedAsyncioTestCase):
             os.environ, {"AGY_OLLAMA_ONLY": "1", "AGY_OLLAMA_PORT": str(daemon.port), "AGY_LIVE_LEDGER": "off"}
         ):
             result = await dispatch_async("Write result", mode="vote", branches=2, out_dir=root,
-                test_cmd=f'{sys.executable} -c "from pathlib import Path; assert Path(\'result.txt\').is_file()"',
-                telegram_enabled=False)
+                test_cmd=f'{sys.executable} -c "from pathlib import Path; assert Path(\'result.txt\').is_file()"')
             self.assertTrue(result.success, result.error)
             self.assertEqual(len(daemon.requests), 4)
             self.assertEqual((Path(root) / "result.txt").read_text(), "expected")
@@ -280,8 +278,7 @@ class HarnessTests(unittest.IsolatedAsyncioTestCase):
             result = await dispatch_async("graph regression", mode="master", generator_chain=["grok"],
                 critic_chain=["grok"], fallback=False, branches=1, max_iterations=1, plan_graph=graph,
                 out_dir=root, max_parallel_nodes=2, merge_policy="fail", resume_policy="never",
-                test_cmd=f'{sys.executable} -c "from pathlib import Path; assert any(Path().glob(\'*.txt\'))"',
-                telegram_enabled=False)
+                test_cmd=f'{sys.executable} -c "from pathlib import Path; assert any(Path().glob(\'*.txt\'))"')
             self.assertEqual(len(set(seen)), 2, seen)
             self.assertNotIn(root, seen)
             self.assertEqual(sorted(p.name for p in base.iterdir()), ["alpha.txt", "beta.txt"])

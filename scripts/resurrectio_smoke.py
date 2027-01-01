@@ -38,7 +38,7 @@ def main():
                    "Do not change any other files; the host runs the verification.",
                    "--mode", "feedback", "--direct", "--out-dir", fixture,
                    "--generator", "ollama", "--critic", "ollama", "--gen-model", args.model,
-                   "--no-fallback", "--max-iterations", "1", "--no-telegram",
+                   "--no-fallback", "--max-iterations", "1",
                    "--allow-paths", "result.txt",
                    "--test-cmd", shlex.join([sys.executable, "-c", verifier])]
         result = subprocess.run(command, cwd=ROOT, env=env, check=False)

@@ -89,8 +89,8 @@ class SessionStore:
         p.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps(session.to_dict(), indent=2)
         # Per-write UNIQUE temp name. A fixed ``<id>.json.tmp`` races when the
-        # SAME session is saved concurrently (e.g. two rapid Telegram /chat turns
-        # each spawn a detached `harness ask --session tg-<chat>`): both write the
+        # SAME session is saved concurrently (e.g. two `harness ask --session X`
+        # processes started close together): both write the
         # one tmp, the first replace() consumes it, the second replace() fails
         # FileNotFoundError and the cross-writer `tmp.exists()` unlink can delete a
         # peer's tmp (fuzz finding). A unique suffix gives each writer its own tmp;

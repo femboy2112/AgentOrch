@@ -505,7 +505,7 @@ class CodexAgent(AgentInstance):
         return path
 
     # Resolved identity for observers — MUST mirror build_command's aliasing so
-    # telegram/dashboard show the model codex actually runs, not the "standard"
+    # the dashboard shows the model codex actually runs, not the "standard"
     # alias (which is meaningless to the operator) or the "max" effort tier
     # (which codex sends as reasoning_effort=xhigh).
     @classmethod

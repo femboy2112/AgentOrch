@@ -1152,7 +1152,7 @@ class MasterWorkflow:
         iterations_used = int(getattr(adv, "iterations_used", 0) or 0)
 
         # Surface the step's *real* terminal outcome on the completed transition so
-        # progress sinks (e.g. the Telegram notifier) can distinguish a verified
+        # progress sinks (dashboard, events.jsonl) can distinguish a verified
         # step from an infra failure (#50) or a stalled loop. Without this the sink
         # sees no outcome and renders every step as a benign success.
         infra_reason = getattr(adv, "infra_reason", None)
