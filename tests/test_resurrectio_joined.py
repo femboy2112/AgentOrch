@@ -77,6 +77,10 @@ def attempt(content, previous=BASE):
     return [[write(content, previous, "a.py")], None]
 
 
+class LostConnection(Exception):
+    """Raised by a hook of the fake below: the real client then exits with 69, it does not raise."""
+
+
 class Wire:
     """The Furnace side as the adapter sees it: a job exists only once a send placed it."""
 
@@ -102,7 +106,10 @@ class Wire:
     def __call__(self, args):
         self.calls.append(args)
         verb = args[0]
-        self.on.get(verb, lambda _args: None)(args)
+        try:
+            self.on.get(verb, lambda _args: None)(args)
+        except LostConnection:
+            return 69, b"toad-remote: cannot reach her\n"
         if verb == "doctor":
             return 0, furnace.encode({"caller": {"principal": PRINCIPAL, "role": "job"},
                                      "catalog_sha256": furnace.CATALOG_SHA256, "enforce": True,

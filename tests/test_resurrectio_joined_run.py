@@ -10,7 +10,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from test_resurrectio_joined import IMAGE, Daemon, Wire
+from test_resurrectio_joined import IMAGE, Daemon, LostConnection, Wire
 from test_resurrectio_runtime import write
 
 from agy_orchestrator.execution import furnace
@@ -169,7 +169,7 @@ class JoinedRunTests(unittest.TestCase):
         def status(_args):
             looks = len(self.wire.verbs("status"))
             if looks == 2:
-                self.fail_ssh()
+                raise LostConnection
             if looks > 2:
                 self.wire.jobs = dict.fromkeys(self.wire.jobs, "SUCCEEDED")
 
@@ -180,7 +180,7 @@ class JoinedRunTests(unittest.TestCase):
             if self.wire.verbs("submit"):
                 doctors.append(1)
                 if len(doctors) == 2:
-                    self.fail_ssh()
+                    raise LostConnection
 
         self.wire.on["doctor"] = doctor
         code, last = self.execute(GOOD)
@@ -188,6 +188,14 @@ class JoinedRunTests(unittest.TestCase):
         self.assertIn("unavailable", answers)
         self.assertEqual((code, last["outcome"], answers[-1], len(self.wire.verbs("submit"))),
                          (0, "green_unread", "settled", 1), self.lines)
+
+    def test_a_fault_of_this_machine_while_reading_back_is_not_looked_at_again(self):
+        self.wire.finishes = "RUNNING"
+        self.wire.on["status"] = lambda _args: len(self.wire.verbs("status")) == 2 and self.fail_ssh()
+        code, last = self.execute(GOOD)
+        answers = [line["status"] for line in self.lines if line.get("step") == "broker"]
+        self.assertEqual((code, last["outcome"], answers[-1], len(self.wire.verbs("submit"))),
+                         (1, "neither", "blocked", 1), self.lines)
 
     def test_a_stop_during_the_send_stays_a_stop(self):
         for blow in (KeyboardInterrupt, OSError):
