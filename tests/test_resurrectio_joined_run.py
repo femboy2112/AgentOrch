@@ -37,10 +37,11 @@ class JoinedRunTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def execute(self, replies, *, start=True, image=IMAGE):
+    def execute(self, replies, *, start=True, image=IMAGE, base=None):
+        base = base or self.base
         out = StringIO()
         with Daemon(replies) as model, redirect_stdout(out), redirect_stderr(StringIO()):
-            place = script.Place(self.base, self.base / "client", image, model.server.server_port, real=False)
+            place = script.Place(base, self.base / "client", image, model.server.server_port, real=False)
             code = script.execute(place, start=start)
         self.chats = len(model.requests)
         self.lines = [json.loads(line) for line in out.getvalue().splitlines()]
@@ -50,6 +51,7 @@ class JoinedRunTests(unittest.TestCase):
         self.assertEqual((self.chats, self.wire.verbs("submit")), (0, []))
         for name in ("joined", "state", "grant.json", "furnace-state"):
             self.assertFalse((self.base / name).exists(), name)
+        self.assertFalse(script.spent_mark().exists(), "a check that holds must not use up the one try")
 
     def test_the_rehearsal_goes_through_and_no_key_is_kept_or_printed(self):
         out = StringIO()
@@ -134,6 +136,92 @@ class JoinedRunTests(unittest.TestCase):
         self.assertEqual(last["jobs_recorded"], list(self.wire.jobs))
         code, last = self.execute(GOOD)
         self.assertEqual((code, last["outcome"], self.chats, len(self.wire.verbs("submit"))), (1, "held", 0, 1))
+
+    def test_a_second_base_is_not_a_second_try(self):
+        self.wire.on["ready"] = lambda _args, asked=[]: (asked.append(1), len(asked) > 1 and self.fail_ssh())
+        self.assertEqual(self.execute(GOOD)[1]["outcome"], "neither")  # she went after the checks: nothing was sent
+        self.assertEqual(script.spent_mark().stat().st_mode & 0o777, 0o600)
+        self.wire.on.clear()
+        other = self.base / "another"
+        other.mkdir(mode=0o700)
+        code, last = self.execute(GOOD, base=other)
+        self.assertEqual((code, last["outcome"], self.chats, self.wire.verbs("submit")), (1, "held", 0, []), self.lines)
+        self.assertEqual([line["check"] for line in self.lines if line.get("result") == "HOLD"], ["unused"])
+        self.assertFalse((other / "joined").exists())
+
+    def test_two_starts_at_once_give_one_run(self):
+        script.spend()
+        with self.assertRaises(FileExistsError):
+            script.spend()
+        with patch.object(script, "unused", lambda _place: "looked before the other one started"), \
+                patch.object(script, "CHECKS", tuple((name, (lambda _p: "0" * 16), False) for name in ("server",))):
+            code, last = self.execute(GOOD)
+        self.assertEqual((code, last["outcome"], last["started"], self.chats), (1, "held", False, 0), self.lines)
+        self.assertFalse((self.base / "joined").exists())
+
+    @staticmethod
+    def fail_ssh():
+        raise OSError("fixture")
+
+    def test_a_lost_connection_while_reading_back_is_looked_at_again(self):
+        self.wire.finishes = "RUNNING"
+
+        def status(_args):
+            looks = len(self.wire.verbs("status"))
+            if looks == 2:
+                self.fail_ssh()
+            if looks > 2:
+                self.wire.jobs = dict.fromkeys(self.wire.jobs, "SUCCEEDED")
+
+        self.wire.on["status"] = status
+        doctors = []
+
+        def doctor(_args):  # the job key's own question fails once too, after the send
+            if self.wire.verbs("submit"):
+                doctors.append(1)
+                if len(doctors) == 2:
+                    self.fail_ssh()
+
+        self.wire.on["doctor"] = doctor
+        code, last = self.execute(GOOD)
+        answers = [line["status"] for line in self.lines if line.get("step") == "broker"]
+        self.assertIn("unavailable", answers)
+        self.assertEqual((code, last["outcome"], answers[-1], len(self.wire.verbs("submit"))),
+                         (0, "green_unread", "settled", 1), self.lines)
+
+    def test_a_stop_during_the_send_stays_a_stop(self):
+        for blow in (KeyboardInterrupt, OSError):
+            with self.subTest(blow=blow.__name__):
+                def cut(_args, blow=blow):
+                    raise blow("fixture")
+
+                self.wire.on["placed"], self.wire.finishes = cut, "FAILED"  # a failure would start a second session
+                code, last = self.execute([*OVERFIT, [write(NORMALIZE_SOLUTION.encode(), OVERFIT_BYTES)], None])
+                self.assertEqual((code, last["outcome"], self.chats), (1, "neither", 2), self.lines)
+                self.assertIn("cut off", last["stopped"])
+                self.assertEqual(len(self.wire.verbs("submit")), 1)
+            self.doCleanups()
+            self.setUp()
+
+    def test_a_stop_while_reading_back_stays_a_stop(self):
+        self.wire.finishes = "RUNNING"
+
+        def stop(_args):
+            raise KeyboardInterrupt
+
+        self.wire.on["status"] = stop
+        code, last = self.execute(GOOD)
+        self.assertEqual((code, last["outcome"], len(self.wire.verbs("submit"))), (1, "neither", 1), self.lines)
+        self.assertEqual(len([line for line in self.lines if line.get("step") == "broker"]), 1)
+
+    def test_she_is_not_asked_before_every_confirmation_is_given(self):
+        out = StringIO()
+        place = script.Place(self.base, self.base / "client", IMAGE)
+        checks = (("confirmed", script.confirmed, True), ("server", script.server, False))
+        with patch.object(script, "CHECKS", checks), redirect_stdout(out):
+            self.assertIsNone(script.holds(place))
+        self.assertEqual([json.loads(line)["result"] for line in out.getvalue().splitlines()], ["HOLD", "not_asked"])
+        self.assertEqual(self.wire.calls, [])
 
     def test_a_rejected_candidate_is_red_and_its_repair_is_not_sent(self):
         for replies in ([*OVERFIT, None], [*OVERFIT, [write(NORMALIZE_SOLUTION.encode(), OVERFIT_BYTES)], None]):

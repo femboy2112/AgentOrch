@@ -41,3 +41,16 @@ def test_build_command_includes_print_timeout_default_and_override(monkeypatch):
     cmd_override = AgyAgent(prompt="x").build_command()
     idx_override = cmd_override.index("--print-timeout")
     assert cmd_override[idx_override + 1] == "120s"
+
+
+def test_child_env_never_carries_the_ollama_key(monkeypatch):
+    """The evaluation scripts build agents directly, past every entry point that drops the key."""
+    monkeypatch.setenv("OLLAMA_API_KEY", "fixture-not-a-key")
+    for bound in ("0", "1"):
+        monkeypatch.setenv("AGY_WORKER_RESOURCE_BOUND", bound)
+        for extra in ({}, {"AGY_X": "1"}):
+            agent = AgyAgent(prompt="x")
+            agent.extra_env = extra
+            env = agent._child_env()
+            assert env is not None and "OLLAMA_API_KEY" not in env
+            assert env["PATH"]

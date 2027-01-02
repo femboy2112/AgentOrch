@@ -1595,6 +1595,15 @@ async def _run_reconciliation(
     return result
 
 
+def resolve_out_dir(out_dir) -> Path:
+    """The absolute folder the worker writes in. Its parent must be there already."""
+    work_dir = Path(out_dir).expanduser().resolve() if out_dir else PROJECT_ROOT
+    if not work_dir.parent.is_dir():
+        # A typo or a disk that is not mounted. Making the whole path would hand the worker an empty tree.
+        raise ValueError(f"--out-dir {work_dir}: its parent folder does not exist (is its disk mounted?)")
+    return work_dir
+
+
 async def dispatch_async(
     instruction: str,
     *,
@@ -1825,10 +1834,7 @@ async def dispatch_async(
 
     # Where the worker actually writes files. Default = AgentOrch repo root,
     # which preserves the prior behaviour exactly.
-    work_dir = Path(out_dir).expanduser().resolve() if out_dir else PROJECT_ROOT
-    if not work_dir.parent.is_dir():
-        # A typo or a disk that is not mounted. Making the whole path would hand the worker an empty tree.
-        raise ValueError(f"--out-dir {work_dir}: its parent folder does not exist (is its disk mounted?)")
+    work_dir = resolve_out_dir(out_dir)
     work_dir.mkdir(exist_ok=True)
 
     run_id = run_id or _dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]

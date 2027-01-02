@@ -24,7 +24,7 @@ from agy_orchestrator.core.agents.ollama_worker import KEY_VARIABLE
 from agy_orchestrator.core.reaper import install_hardkill_reaper
 from agy_orchestrator.version import version_string
 from harness import TELEGRAM_REMOVED, roles
-from harness.dispatch import RUNS_DIR, dispatch
+from harness.dispatch import RUNS_DIR, dispatch, resolve_out_dir
 
 # Singleton-broker routing (C4). These imports are stdlib-only / cheap; the
 # broker layer is opt-in and never touched unless --queue/--detach is used or a
@@ -525,6 +525,11 @@ def _cmd_do(args) -> int:
     if roles.ollama_only() and not getattr(args, "direct", False):
         # The old broker cannot globally admit nested Ollama requests yet.
         print("Ollama bootstrap requires --direct (broker disabled)", file=sys.stderr)
+        return 1
+    try:  # before a detached job is accepted, which would fail out of sight
+        resolve_out_dir(args.out_dir)
+    except ValueError as exc:
+        print(f"{C_RED}{exc}{C_RESET}", file=sys.stderr)
         return 1
     gen_chain = args.generator.split(",") if args.generator else None
     crit_chain = args.critic.split(",") if args.critic else None

@@ -44,10 +44,11 @@ say no.
   its version, tags and model details.
 - Output tokens requested: at most 2,048 per call and 16,384 per session, **32,768** in all.
 - Reported tokens (prompt and output): the session stops past 98,304, **196,608** in all. The count is checked
-  after a reply, so the last reply can pass it. Missing usage is recorded as unknown.
+  after a reply, so the last reply of each session can pass it. Missing usage is recorded as unknown and adds
+  nothing: if the replies name no count, only the call, byte and time limits hold.
 - Time: 150 s per session and **600 s** for the whole run from the first `run`, the job included. Nobody types in it.
-- Money: no price is on record here. The calls count against the plan of the signed-in Ollama account. The token
-  ceilings above are the only limit this code enforces.
+- Money: no price is on record here. The calls count against the plan of the signed-in Ollama account. This code
+  enforces the calls, the time and the counted tokens above, and no amount of money.
 - Furnace jobs: **one**. With count 1, a repair after a rejection is proposed but cannot be sent. Its session
   still runs, so a rejected first candidate can cost the second 8 calls.
 
@@ -92,7 +93,7 @@ After the yes, the second command again with `--live` in place of `--check`.
 - `--rehearse` is the same code over the test fixtures: a scripted model on loopback and a stand-in for the client and
   the R420. No network. It shows the sequence, and nothing about the cloud, the real client or her. Run on
   the laptop on 2027-01-01 at 03a5269: exit 0, `green_unread`, two scripted model calls, one stand-in job.
-- `--check` closes the holds before the owner is asked. It sends the R420 `doctor` and `ready`, asks the local daemon
+- `--check` needs every `--confirm`, or she is not asked. It closes the holds before the owner is asked. It sends the R420 `doctor` and `ready`, asks the local daemon
   for its tags and starts nothing. Run it as often as needed.
 - `--live` makes the same checks again and starts only if all of them pass: fixture, grant, `run`, `broker step` every
   5 s until it is settled, `resume`, verdict. A check that holds costs no call, no job and no yes.
@@ -108,7 +109,8 @@ that is the controller's word, and is printed as that.
 
 It writes `$BASE/grant.json` itself, mode 0600: this account, the principal `doctor` reported, campaign and grant ID
 `joined-live-1`, the base commit above, profile `python-tests`, `count` 1, expiry 15 minutes ahead. It refuses a `BASE`
-that holds anything of an earlier run. It cannot see a run made under another `BASE`: do not make one.
+that holds anything of an earlier run. At the start it also leaves `joined-live-1.spent` in this account's admission
+folder (`~/.local/state/agentorch-admission`), and refuses every later start, whatever its `BASE`. Do not remove it.
 
 Each step prints one JSON line. The last one has the verdict by the rules below, the calls made and the tokens, or
 `unknown` where a reply named no count. It reads and prints no key.
@@ -132,7 +134,10 @@ it, with no second run:
 
 - a precondition fails, or the model, the client pin, the principal or the catalogue differs from the above;
 - the run says `unknown_effect`, `blocked`, `interrupted` or `waiting_for_provider`;
-- the broker answers anything but `waiting` or `settled` (never start again to get round it);
+- the broker answers anything but `waiting` or `settled` (never start again to get round it). One exception: once the
+  send has begun, `unavailable` and `busy` are looked at again until the run's time is over, since reading back sends
+  nothing;
+- the send itself was cut off, by Ctrl-C, a kill or a client that did not answer. The job may still be there;
 - the R420 drops, its guard acts, or the 600 s run deadline passes.
 
 If the status shows attempt 2, the first candidate was rejected: do not call the broker for it.

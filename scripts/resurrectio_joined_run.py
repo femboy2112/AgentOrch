@@ -33,6 +33,7 @@ from agy_orchestrator.execution import furnace  # noqa: E402
 from agy_orchestrator.resurrectio import broker, cli, runtime  # noqa: E402
 from agy_orchestrator.resurrectio.joined import MAX_ATTEMPTS, PROFILES, WAITING  # noqa: E402
 from agy_orchestrator.resurrectio.spec import Task, load_json, regular_bytes  # noqa: E402
+from agy_orchestrator.resurrectio.state import private_dir, sync_dir  # noqa: E402
 from scripts.resurrectio_fixture import NORMALIZE_SOLUTION, prepare_joined  # noqa: E402
 from scripts.resurrectio_preflight import (  # noqa: E402
     check_cgroup,
@@ -63,6 +64,7 @@ CONFIRMATIONS = {
 }
 PORT = 11434
 GRANT_SECONDS = 900
+STOPPED_BY_HAND = "local_operation_interrupted_or_unreadable"  # the broker's word for an interrupt
 POLL_SECONDS = 5
 
 
@@ -98,6 +100,29 @@ class Place:
 
 def say(**line) -> None:
     print(json.dumps(line, sort_keys=True), flush=True)
+
+
+def spent_mark() -> Path:
+    """One for the account, not for a base: a second base must not be a second try."""
+    return cli.admission_root() / f"{RUN_ID}.spent"
+
+
+def spend() -> None:
+    """Use up the one try, before anything is made. Only one caller ever gets past this."""
+    mark = spent_mark()
+    private_dir(mark.parent)
+    handle = os.open(mark, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
+    sync_dir(mark.parent)
+
+
+def send_record(place: Place) -> dict | None:
+    """The adapter's own record of the one send. None until the send was about to begin."""
+    found = [path for path in place.grant_state.glob("*.json") if len(path.stem) == 32]
+    return load_json(regular_bytes(found[0], runtime.MAX_FILE)) if found else None
 
 
 def command(place: Place, *words: str) -> dict:
@@ -148,6 +173,8 @@ def laptop(place: Place) -> dict:
 
 
 def unused(place: Place) -> str:
+    if os.path.lexists(spent_mark()):
+        raise ValueError(f"{RUN_ID} was started before, on this or another base, and there is no second try")
     left = [path.name for path in (place.task, place.state, place.grant_file, place.grant_state)
             if os.path.lexists(path)]
     if left:
@@ -219,6 +246,9 @@ def holds(place: Place) -> dict | None:
         if real_only and not place.real:
             say(check=name, result="not_asked", why="rehearsal")
             continue
+        if name == "server" and place.real and "confirmed" not in found:
+            say(check=name, result="not_asked", why="not every confirmation was given, so she is left alone")
+            continue
         try:
             found[name] = check(place)
         except Exception as exc:  # a check that breaks has not passed
@@ -244,10 +274,16 @@ def drive(place: Place, principal: str) -> int:
     while True:
         reply = command(place, "broker", "step", "--grant", str(place.grant_file), RUN_ID)
         say(step="broker", **reply)
+        sent = send_record(place)
+        if sent is not None and sent.get("send_cut_off"):
+            return finish(place, stopped="the send was cut off: somebody said stop, or the client did not answer")
+        # Once the send has begun, a look that fails is looked at again: reading back sends nothing.
+        look_again = (sent is not None and reply["status"] in ("unavailable", "busy")
+                      and reply.get("reason") != STOPPED_BY_HAND)
+        if reply["status"] not in ("waiting", "settled") and not look_again:
+            return finish(place, stopped="the broker answered neither waiting nor settled")
         if reply["status"] == "settled":
             break
-        if reply["status"] != "waiting":
-            return finish(place, stopped="the broker answered neither waiting nor settled")
         if time.time() + POLL_SECONDS >= expires:
             return finish(place, stopped="the run's time is over and the job is not settled")
         time.sleep(POLL_SECONDS)
@@ -298,6 +334,12 @@ def execute(place: Place, *, start: bool) -> int:
     if not start:
         say(outcome="checks_passed", started=False, question=QUESTION)
         return 0
+    try:
+        spend()
+    except Exception as exc:
+        say(outcome="held", started=False, why=f"the one try could not be marked as used: {type(exc).__name__}",
+            then="No chat call, no grant, no job.")
+        return 1
     try:
         return drive(place, found["server"])
     except (Exception, KeyboardInterrupt) as exc:

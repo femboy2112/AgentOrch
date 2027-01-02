@@ -652,7 +652,9 @@ def run(op: Operation, action: str, client=None, *, binding: SubmissionBinding |
                 try:
                     status, reason = remote_state(client, args, op.job_id)
                 except (OSError, FurnaceError, subprocess.SubprocessError, KeyboardInterrupt):
-                    return store(status="unknown_effect", reason="client_disconnected_after_durable_intent")
+                    # send_cut_off stays in the record when a later look finds the job: somebody may have said stop.
+                    return store(status="unknown_effect", reason="client_disconnected_after_durable_intent",
+                                 send_cut_off=True)
                 if status == "refused":
                     return store(**after_refusal(client, op.job_id, reason))
                 unsent = {"refusal": [status, reason]} if reason == "handoff_transport_cutoff" else {}

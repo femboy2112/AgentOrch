@@ -122,8 +122,8 @@ catalog against what the server reports. Python's own `__pycache__` is outside t
 with `-X pycache_prefix` on a folder that does not exist, so it reads no bytecode from beside the reviewed files.
 
 `furnace.CANDIDATE_CLIENT_PIN` is `8df5b858087fd7959137038cfc69556049b7048f` (client blob
-`3f07fb402f6bd4f85caece896559413712cbd34e`, catalog unchanged). **It is not on ToadstoolOS `main` as this is
-written.** Only the offline wire tests use it, through `AGY_TOADSTOOL_CUTOFF_FIXTURE`. `ToadRemote` still accepts
+`3f07fb402f6bd4f85caece896559413712cbd34e`, catalog unchanged). It is ToadstoolOS `main` since
+2027-01-01, its own gate green there, and it is **not adopted**: no image with it runs on the R420. Only the offline wire tests use it, through `AGY_TOADSTOOL_CUTOFF_FIXTURE`. `ToadRemote` still accepts
 `CLIENT_PIN` alone and a bound submit is refused.
 
 `CLIENT_PIN` may take the candidate's value when all of this holds, and not before:
@@ -162,4 +162,5 @@ separate verifier and NAS custody check attach their evidence.
 
 On 2026-12-31, on the laptop, `tests/test_resurrectio_furnace.py` and `tests/test_furnace_handoff.py` passed 48
 tests with no skips, against clean checkouts of the pinned source and of the candidate of that day (`535d3b1c`).
-This is fixture evidence, and it is not carried over to `8df5b858`: with that candidate they are **NOT_RUN** here.
+On 2027-01-01 the whole suite passed at `879a055` with clean checkouts of the pin and of `8df5b858`, these tests
+among them and not skipped (2,458 passed, 4 skipped, none of them a wire test). This is fixture evidence.

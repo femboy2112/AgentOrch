@@ -239,3 +239,17 @@ def test_verifier_runs_in_out_dir_not_project_root(tmp_path, monkeypatch):
     assert all(cwd == str(target.resolve()) for cwd in seen_cwds), (
         f"verifier ran in wrong directories: {seen_cwds}"
     )
+
+
+@pytest.mark.parametrize("route", [[], ["--detach"]])
+def test_cli_names_a_missing_parent_in_one_line_before_anything_is_accepted(tmp_path, monkeypatch, capsys, route):
+    from harness import cli
+
+    def never(*_a, **_k):
+        raise AssertionError("started")
+
+    monkeypatch.setattr(cli, "dispatch", never)
+    monkeypatch.setattr(cli, "_route_to_broker", never)
+    assert cli.main(["do", "noop", "--out-dir", str(tmp_path / "a" / "b"), *route]) == 1
+    err = capsys.readouterr().err
+    assert "parent folder does not exist" in err and "Traceback" not in err and not (tmp_path / "a").exists()
