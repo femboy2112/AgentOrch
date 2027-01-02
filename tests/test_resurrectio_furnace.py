@@ -515,6 +515,13 @@ class FurnaceTests(unittest.TestCase):
         }.get(args[-1], b"")), self.assertRaisesRegex(furnace.FurnaceError, "reviewed_toadstool_checkout_required"):
             furnace.ToadRemote(op)
 
+    def test_the_documents_name_the_pin_and_the_candidate_in_use(self):
+        docs = Path(__file__).resolve().parents[1] / "docs/resurrectio"
+        adapter, runbook = ((docs / name).read_text() for name in ("FURNACE_ADAPTER.md", "R420_RUNBOOK.md"))
+        self.assertIn(f"`furnace.CANDIDATE_CLIENT_PIN` is `{furnace.CANDIDATE_CLIENT_PIN.commit}`", adapter)
+        self.assertIn(furnace.CANDIDATE_CLIENT_PIN.files_sha256, adapter)
+        self.assertIn(f"supported ToadstoolOS source revision is `{furnace.CLIENT_PIN.commit}`", runbook)
+
     def test_the_client_files_must_be_the_reviewed_bytes_whatever_git_status_says(self):
         folder = self.repo / furnace.CLIENT_FILES
         folder.mkdir(parents=True)

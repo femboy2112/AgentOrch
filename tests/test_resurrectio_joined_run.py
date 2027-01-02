@@ -262,6 +262,20 @@ class JoinedRunTests(unittest.TestCase):
             self.doCleanups()
             self.setUp()
 
+    def test_only_a_job_whose_tests_failed_is_red(self):
+        cases = [(reason, "neither", [], "infrastructure_failed", 2) for reason in ("GUARD", "OOM", "TIMEOUT")]
+        cases.append(("EXIT", "red", ["furnace_job_failed"], "task_failed", 4))
+        for reason, outcome, rejected, job, chats in cases:
+            with self.subTest(reason=reason):
+                self.wire.finishes, self.wire.fails = "FAILED", reason
+                code, last = self.execute([*GOOD, [write(OVERFIT_BYTES, NORMALIZE_SOLUTION.encode())], None])
+                self.assertEqual((code, last["outcome"], last["rejected"], last["job"], self.chats),
+                                 (1, outcome, rejected, [job], chats), self.lines)
+                self.assertIsNone(last["stopped"])
+                self.assertEqual(len(self.wire.verbs("submit")), 1)
+            self.doCleanups()
+            self.setUp()
+
     def test_a_job_that_does_not_settle_in_time_is_neither_green_nor_red(self):
         self.wire.finishes = "RUNNING"
         with patch.object(script, "POLL_SECONDS", 10_000):  # longer than the run has left: no wait is begun

@@ -67,9 +67,10 @@ say no.
 ## Before it can run (each one is a HOLD)
 
 1. This work reviewed and on `main`, and `--rehearse` green on that commit.
-2. RC.9 installed and running on the R420: RC.8 has no admission cutoff. Then the AgentOrch client pin moved to
-   the client of that release, by the one reviewed change and under the five conditions in the
-   [adapter notes](FURNACE_ADAPTER.md#the-client-pin-and-the-candidate-that-is-not-adopted). The pin is protected
+2. RC.9 installed and running on the R420: RC.8 has no admission cutoff. The controller reports it running since
+   2027-01-02, built from `1396862bc769d78e1cdab13729f1bed94238822b`; `--check` asks the R420 itself. Then the
+   AgentOrch client pin moved to the client of that release, by the [one commit written out](FURNACE_ADAPTER.md#the-one-commit-that-moves-the-pin)
+   and under the five conditions above it. The pin is protected
    and has **not** been moved. Today the broker answers `reviewed_admission_cutoff_required` before it
    counts or records anything, and sends nothing.
 3. The job-only Furnace principal enrolled, ownership enforced, `doctor` and `ready` passing. Job keys are gone
@@ -139,8 +140,12 @@ it, with no second run:
   nothing;
 - the send itself was cut off: by Ctrl-C, by a kill of the script or of its client, by a lost connection, or by any
   end of the client without a clear answer about the job. The job may still be there;
-- the 600 s run deadline passes. An R420 that drops after the send is looked for until then; its guard ending the job
-  is a failed job.
+- the 600 s run deadline passes. An R420 that drops after the send is looked for until then.
+
+A job that the R420's guard, the job's memory limit or its 60 s wall limit ended is `infrastructure_failed`: it is not
+judged, gets no repair session, and the script says `neither`. It is no `red`, also when the candidate itself ran
+too long or took too much memory. `reason` in `$BASE/furnace-state/results/JOB_ID/receipt.json` says which:
+`GUARD`, `OOM` or `TIMEOUT`. Every reason but `EXIT` counts the same.
 
 If the status shows attempt 2, the first candidate was rejected: do not call the broker for it.
 
@@ -151,10 +156,11 @@ job `collected_review_required` and its commit the one the broker recorded; exac
 `artifact.diff` changes `main.py` alone and reads sensibly to a person. The script says `green_unread`: it
 counts the job its own journal recorded, and cannot do the server's count or the reading.
 
-**Red** is a decided rejection: the job ran, and the job failed or the oracle said no. The run has no artifact.
-That is a result about the model or the task, and it is recorded as it stands.
+**Red** is a decided rejection: the job ran to its own end, and its tests failed (`task_failed`, reason `EXIT`) or the
+oracle said no. The run has no artifact. That is a result about the model or the task, and it is recorded as it stands.
 
-**Neither** is anything else (unknown, refused, cancelled, out of time). It says nothing about the candidate.
+**Neither** is anything else: unknown, refused, cancelled, out of time, a job ended by the guard, its memory limit or
+its wall limit, or a first session that changed nothing. It is no verdict on the candidate, and no second run follows.
 
 This run does **not** show NAS custody (the handoff records that custody is required; nothing in the joined
 path checks it), cancellation on the real server, a restart of either machine, or the direct cloud route.

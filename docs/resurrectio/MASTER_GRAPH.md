@@ -81,8 +81,9 @@ already sent. A revocation that arrives after the client has answered `ready` ma
 
 On `resume` the graph checks the collected receipt against the commit it rebuilt and runs the node's oracle on
 those bytes. A job that succeeded is not accepted unless the oracle is green. A rejection gets one repair
-session and a new proposal, which needs another count in the grant. A cancelled, refused or unusable job
-fails the node with no repair. The run's 600 s deadline covers the broker and the job too.
+session and a new proposal, which needs another count in the grant. A cancelled, refused or unusable job, and
+one that the guard, its memory limit or its wall limit ended, fails the node with no repair. The run's 600 s
+deadline covers the broker and the job too.
 
 The handoff records that NAS custody is required. Nothing in this path checks it: `review_required` means
 reviewed by nobody yet.

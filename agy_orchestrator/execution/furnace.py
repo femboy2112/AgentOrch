@@ -39,10 +39,10 @@ CLIENT_PIN = ClientPin(
     admission_cutoff=False,
 )
 # CANDIDATE, NOT ADOPTED. Nothing runs from this: ToadRemote accepts CLIENT_PIN alone. The offline wire tests
-# drive it. Adopting it is one reviewed edit, CLIENT_PIN taking this value whole, and only when
-# docs/resurrectio/FURNACE_ADAPTER.md says so.
+# drive it. Adopting it is one reviewed commit, written out in docs/resurrectio/FURNACE_ADAPTER.md, and the
+# owner's to allow.
 CANDIDATE_CLIENT_PIN = ClientPin(
-    commit="8df5b858087fd7959137038cfc69556049b7048f",
+    commit="1396862bc769d78e1cdab13729f1bed94238822b",
     files_sha256="2ffd045469bac2f74b278846e45b20fe46adb0ec527bc4b47fbb30fedbcbc43f",
     catalog_sha256="a863e1d007cdec28e7e5bc87f3afa6663cfd5de4bd99570a3821a7f1886e6f42",
     admission_cutoff=True,

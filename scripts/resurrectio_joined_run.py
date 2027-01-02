@@ -313,7 +313,7 @@ def finish(place: Place, stopped: str | None = None) -> int:
     if stopped is None and view["status"] == "review_required" and is_green(place, sent):
         outcome, then = "green_unread", "A person must still read artifact.diff. Until then it is not green."
     elif stopped is None and view["status"] in ("failed", WAITING) and told("furnace_repair"):
-        outcome, then = "red", "The job failed or the oracle said no. No artifact. Do not call the broker again."
+        outcome, then = "red", "The job's tests failed or the oracle said no. No artifact. Do not call the broker again."
     if len(sent) > len(told("furnace_settled")):
         then += " The job may still be there: look by hand, as the packet says."
     counts = [count for turn in turns for count in turn["usage"].values()]
