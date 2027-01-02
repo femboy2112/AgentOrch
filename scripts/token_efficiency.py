@@ -39,7 +39,7 @@ from statistics import median
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from agy_orchestrator.core.calibration import research_dir
-from scripts.cloud_eval import BRUTAL_TASKS, CLOUD_SUFFIX, extract_code, run_test
+from scripts.cloud_eval import BRUTAL_TASKS, CLOUD_SUFFIX, extract_code, keyless_env, run_test
 
 # (worker, model, effort). ALL currently-valid codex+claude combos (the only two
 # workers that expose token telemetry) so a from-scratch run maps the full
@@ -113,7 +113,7 @@ def _run(cmd: list[str], stdin: str, timeout: float,
          cwd: str | None = None) -> tuple[str, str, float]:
     t0 = time.time()
     proc = subprocess.run(cmd, input=stdin, capture_output=True, text=True,
-                          timeout=timeout, cwd=cwd)
+                          timeout=timeout, cwd=cwd, env=keyless_env())
     return proc.stdout, proc.stderr, (time.time() - t0) * 1000.0
 
 

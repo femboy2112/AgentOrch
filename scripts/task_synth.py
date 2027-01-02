@@ -37,7 +37,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.cloud_eval import BRUTAL_TASKS, EASY_TASKS, HARD_TASKS
+from scripts.cloud_eval import BRUTAL_TASKS, EASY_TASKS, HARD_TASKS, keyless_env
 
 _IMPORT_RE = re.compile(r"from\s+solution\s+import\s+(\w+)")
 _FILE_BLOCK_RE = re.compile(r"#\s*file:\s*(\S+)\s*\n```(?:python)?\s*\n(.*?)```",
@@ -91,7 +91,7 @@ class SynthTask:
             try:
                 proc = subprocess.run(
                     [sys.executable, "-m", "pytest", "-q", "--no-header"],
-                    cwd=d, capture_output=True, text=True, timeout=90,
+                    cwd=d, env=keyless_env(), capture_output=True, text=True, timeout=90,
                 )
             except Exception:
                 return (0, 0)

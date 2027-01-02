@@ -12,7 +12,7 @@ from agy_orchestrator.core.agents.ollama_worker import MAX_FILE
 from agy_orchestrator.execution import furnace
 
 from .spec import MAX_SOURCE_BYTES, Refused, source_files, tree_digest
-from .state import Uncertain
+from .state import Cancelled, Uncertain
 
 # The whole catalogue a node may name. The operator's manifest picks one; a model picks none.
 PROFILES = {
@@ -176,6 +176,8 @@ def run_furnace_node(run, task, scope, node, merged, initial, sandbox, deadline,
         previous = {path: tree[path] for path in scope.paths if path in tree}
         settlement = run.journal.get(SETTLED.format(node.id, attempt))
         if settlement is None:
+            if run.stop():  # said after the model's last answer: waiting would lead to a send
+                raise Cancelled("cancelled before waiting for the broker")
             run.journal.status(WAITING, node=node.id, attempt=attempt, profile=node.furnace)
             return None, {}
         verdict, repairable = _judge(run, task, node, scope, record, settlement, tree, sandbox, deadline)

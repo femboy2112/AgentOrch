@@ -24,7 +24,7 @@ from test_resurrectio_runtime import Daemon, write
 
 from agy_orchestrator.execution import furnace, furnace_handoff
 from agy_orchestrator.resurrectio import broker, cli, runtime
-from agy_orchestrator.resurrectio.joined import INTENT, PROPOSAL, SETTLED
+from agy_orchestrator.resurrectio.joined import INTENT, PENDING, PROPOSAL, SETTLED
 from agy_orchestrator.resurrectio.runtime import Run
 from agy_orchestrator.resurrectio.spec import Refused, Task, digest, source_files, tree_digest
 from agy_orchestrator.resurrectio.state import Admission, Journal, Uncertain, private_dir
@@ -78,7 +78,13 @@ def attempt(content, previous=BASE):
 
 
 class LostConnection(Exception):
-    """Raised by a hook of the fake below: the real client then exits with 69, it does not raise."""
+    """Raised by a hook of the fake below: the real client then ends with this code, it does not raise."""
+
+    code = 69
+
+
+class KilledClient(LostConnection):
+    code = -9
 
 
 class Wire:
@@ -105,11 +111,14 @@ class Wire:
 
     def __call__(self, args):
         self.calls.append(args)
-        verb = args[0]
         try:
-            self.on.get(verb, lambda _args: None)(args)
-        except LostConnection:
-            return 69, b"toad-remote: cannot reach her\n"
+            return self._answer(args)
+        except LostConnection as ended:
+            return ended.code, b""
+
+    def _answer(self, args):
+        verb = args[0]
+        self.on.get(verb, lambda _args: None)(args)
         if verb == "doctor":
             return 0, furnace.encode({"caller": {"principal": PRINCIPAL, "role": "job"},
                                      "catalog_sha256": furnace.CATALOG_SHA256, "enforce": True,
@@ -828,6 +837,20 @@ class JoinedPathTests(Joined):
                 self.assertEqual(wire.calls, calls)
                 self.assertEqual(self.graph()["status"], "review_required")
                 self.assertEqual(len(wire.verbs("submit")), 1)
+
+    def test_a_stop_after_the_last_answer_of_the_model_does_not_become_a_wait_for_the_broker(self):
+        with Daemon(attempt(GOOD)) as daemon:
+            raw = self.manifest(daemon.server.server_port)
+            with Journal(self.state, RUN, create=True) as journal:
+                Run(journal, self.admission, lambda: journal.get(PENDING) is not None).execute(raw)
+                self.assertEqual(journal.inspect()["status"], "interrupted")
+        wire = Wire()
+        try:
+            self.step(wire, self.grant())
+        except Exception:  # however it says no, it may not send
+            pass
+        self.assert_nothing_sent(wire)
+        self.assert_waiting(self.graph())  # the proposal is kept and a resume goes on with it
 
     def test_a_held_run_or_grant_state_is_busy_and_not_a_second_send(self):
         from agy_orchestrator.resurrectio.state import Backpressure, lock

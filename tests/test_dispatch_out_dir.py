@@ -253,3 +253,11 @@ def test_cli_names_a_missing_parent_in_one_line_before_anything_is_accepted(tmp_
     assert cli.main(["do", "noop", "--out-dir", str(tmp_path / "a" / "b"), *route]) == 1
     err = capsys.readouterr().err
     assert "parent folder does not exist" in err and "Traceback" not in err and not (tmp_path / "a").exists()
+
+
+def test_an_out_dir_that_is_a_file_or_of_nobody_is_refused_in_one_line(tmp_path):
+    (tmp_path / "file").write_text("")
+    for out_dir, why in ((tmp_path / "file", "not a folder"), ("~nobody-has-this-name/x", "~nobody-has-this-name")):
+        with pytest.raises(ValueError, match=why) as refused:
+            dispatch_mod.resolve_out_dir(out_dir)
+        assert "\n" not in str(refused.value)

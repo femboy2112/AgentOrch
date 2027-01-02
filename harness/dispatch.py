@@ -1597,7 +1597,12 @@ async def _run_reconciliation(
 
 def resolve_out_dir(out_dir) -> Path:
     """The absolute folder the worker writes in. Its parent must be there already."""
-    work_dir = Path(out_dir).expanduser().resolve() if out_dir else PROJECT_ROOT
+    try:
+        work_dir = Path(out_dir).expanduser().resolve() if out_dir else PROJECT_ROOT
+    except RuntimeError as exc:  # "~name" of nobody, or a ring of links
+        raise ValueError(f"--out-dir {out_dir}: {exc}") from None
+    if work_dir.exists() and not work_dir.is_dir():
+        raise ValueError(f"--out-dir {work_dir}: that is not a folder")
     if not work_dir.parent.is_dir():
         # A typo or a disk that is not mounted. Making the whole path would hand the worker an empty tree.
         raise ValueError(f"--out-dir {work_dir}: its parent folder does not exist (is its disk mounted?)")

@@ -137,8 +137,10 @@ it, with no second run:
 - the broker answers anything but `waiting` or `settled` (never start again to get round it). One exception: once the
   send has begun, `unavailable` and `busy` are looked at again until the run's time is over, since reading back sends
   nothing;
-- the send itself was cut off, by Ctrl-C, a kill or a client that did not answer. The job may still be there;
-- the R420 drops, its guard acts, or the 600 s run deadline passes.
+- the send itself was cut off: by Ctrl-C, by a kill of the script or of its client, by a lost connection, or by any
+  end of the client without a clear answer about the job. The job may still be there;
+- the 600 s run deadline passes. An R420 that drops after the send is looked for until then; its guard ending the job
+  is a failed job.
 
 If the status shows attempt 2, the first candidate was rejected: do not call the broker for it.
 

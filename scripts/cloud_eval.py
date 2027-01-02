@@ -128,6 +128,13 @@ def _parse_pytest_counts(output: str) -> tuple[int, int]:
     return passed, total
 
 
+def keyless_env() -> dict[str, str]:
+    """This environment without the Ollama key: what a model wrote runs in it, and so do other vendors' CLIs."""
+    from agy_orchestrator.core.agents.ollama_worker import KEY_VARIABLE
+
+    return {name: value for name, value in os.environ.items() if name != KEY_VARIABLE}
+
+
 def _run_pytest_grade(code: str, test_src: str, *, stop_on_first: bool) -> tuple[bool, str, int, int]:
     """Write code+tests and grade with pytest, returning pass/fail and case counts."""
     with tempfile.TemporaryDirectory() as d:
@@ -137,7 +144,7 @@ def _run_pytest_grade(code: str, test_src: str, *, stop_on_first: bool) -> tuple
         if stop_on_first:
             cmd.append("-x")
         try:
-            proc = subprocess.run(cmd, cwd=d, capture_output=True, text=True, timeout=60)
+            proc = subprocess.run(cmd, cwd=d, env=keyless_env(), capture_output=True, text=True, timeout=60)
         except subprocess.TimeoutExpired:
             return False, "pytest timed out (likely infinite loop in generated code)", 0, 0
         out = (proc.stdout + proc.stderr).strip()
@@ -458,7 +465,7 @@ def grade_complexity(code: str, task: str, *, hard_timeout: float = 30) -> dict:
         budget = COMPLEXITY_BUDGETS[task]
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / "solution.py").write_text(code, encoding="utf-8")
-            env = os.environ.copy()
+            env = keyless_env()
             root = str(Path(__file__).resolve().parents[1])
             env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
             env["AGY_COMPLEXITY_BUDGET_OVERRIDE"] = json.dumps({

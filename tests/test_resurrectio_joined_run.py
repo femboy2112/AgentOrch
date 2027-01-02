@@ -10,7 +10,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from test_resurrectio_joined import IMAGE, Daemon, LostConnection, Wire
+from test_resurrectio_joined import IMAGE, Daemon, KilledClient, LostConnection, Wire
 from test_resurrectio_runtime import write
 
 from agy_orchestrator.execution import furnace
@@ -210,6 +210,28 @@ class JoinedRunTests(unittest.TestCase):
                 self.assertEqual(len(self.wire.verbs("submit")), 1)
             self.doCleanups()
             self.setUp()
+
+    def test_a_client_that_ends_without_an_answer_to_the_send_is_a_cut_off_send(self):
+        for ended in (KilledClient, LostConnection):  # the job is there and would succeed: still no green
+            with self.subTest(ended=ended.__name__):
+                def end(_args, ended=ended):
+                    raise ended
+
+                self.wire.on["placed"] = end
+                code, last = self.execute(GOOD)
+                self.assertEqual((code, last["outcome"], len(self.wire.verbs("submit"))), (1, "neither", 1), self.lines)
+                self.assertIn("cut off", last["stopped"])
+            self.doCleanups()
+            self.setUp()
+
+    def test_a_stop_during_the_look_after_a_refusal_is_kept(self):
+        def stop(_args):
+            raise KeyboardInterrupt
+
+        found = furnace.after_refusal(stop, "a" * 32, "BUSY")
+        self.assertEqual((found["status"], found.get("send_cut_off")), ("unknown_effect", True))
+        found = furnace.after_refusal(lambda _args: (69, b""), "a" * 32, "BUSY")
+        self.assertEqual((found["status"], found.get("send_cut_off")), ("unknown_effect", None))
 
     def test_a_stop_while_reading_back_stays_a_stop(self):
         self.wire.finishes = "RUNNING"

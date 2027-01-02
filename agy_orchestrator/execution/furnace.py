@@ -73,6 +73,7 @@ LAST_SEEN = re.compile(r"[A-Z]+(?: \([A-Z0-9_]+\))?  ([0-9a-f]{32})  last seen; 
 SERVER_REFUSALS = ("ADMISSION_CUTOFF", "BAD_HEADER", "BAD_SPEC", "BUSY", "LOW_RAM", "NEEDS_FETCH",
                    "NO_PRINCIPAL", "NOT_IN_SCOPE", "RETENTION", "SAFE_MODE")
 # What a status says when it could not show a job. Anything else means the server holds one.
+NO_ANSWER_TO_SEND = ("remote_reply_unavailable", "no_authoritative_remote_status")
 NO_JOB_SHOWN = ("unknown_effect", "blocked", "busy", "unavailable", "collection_mismatch")
 
 
@@ -459,7 +460,9 @@ def after_refusal(client, job_id: str, word: str) -> dict:
     """A refusal shows that nothing was saved only when the server then has no job under the ID."""
     try:
         _, seen = remote_state(client, ("status", job_id), job_id)
-    except (OSError, FurnaceError, subprocess.SubprocessError, KeyboardInterrupt):
+    except KeyboardInterrupt:  # somebody said stop in the middle of the send
+        return {"status": "unknown_effect", "reason": "server_refusal_unverified", "send_cut_off": True}
+    except (OSError, FurnaceError, subprocess.SubprocessError):
         seen = None
     if seen != "NO_RECORD":
         return {"status": "unknown_effect", "reason": "server_refusal_unverified"}
@@ -657,8 +660,10 @@ def run(op: Operation, action: str, client=None, *, binding: SubmissionBinding |
                                  send_cut_off=True)
                 if status == "refused":
                     return store(**after_refusal(client, op.job_id, reason))
-                unsent = {"refusal": [status, reason]} if reason == "handoff_transport_cutoff" else {}
-                return store(status=status, reason=reason, **unsent)
+                # A client that was killed or lost her does not raise, it ends without an answer about the job.
+                extra = ({"refusal": [status, reason]} if reason == "handoff_transport_cutoff" else
+                         {"send_cut_off": True} if reason in NO_ANSWER_TO_SEND else {})
+                return store(status=status, reason=reason, **extra)
         require(record is not None, "no_persisted_send_intent")
         results = op.state_dir / "results"
         private_directory(results)
