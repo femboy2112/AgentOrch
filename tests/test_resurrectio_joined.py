@@ -92,8 +92,8 @@ class Wire:
 
     supports_admission_cutoff = True
 
-    def __init__(self, *, finishes="SUCCEEDED"):
-        self.jobs, self.calls, self.finishes = {}, [], finishes
+    def __init__(self, *, finishes="SUCCEEDED", fails="EXIT"):
+        self.jobs, self.calls, self.finishes, self.fails = {}, [], finishes, fails
         self.mutation, self.log = {}, b"\nRan 1 test in 0.001s\n\nOK\n"
         self.duplicate_submit = self.lose_submit = False
         self.refused_collects = 0
@@ -106,7 +106,7 @@ class Wire:
         state = self.jobs.get(job)
         if state is None:
             return 1, f"UNKNOWN (NO_RECORD)  {job}\n".encode()
-        reason = " (EXIT)" if state == "FAILED" else ""
+        reason = f" ({self.fails})" if state == "FAILED" else ""
         return int(state == "FAILED"), f"{state}{reason}  {job}\n".encode()
 
     def __call__(self, args):
@@ -149,7 +149,7 @@ class Wire:
                                                       "wall_seconds": 60})
             receipt = FakeRemote(op)
             receipt.state, receipt.mutation, receipt.log = self.jobs[job], self.mutation, self.log
-            receipt.reason = "EXIT" if self.jobs[job] == "FAILED" else None
+            receipt.reason = self.fails if self.jobs[job] == "FAILED" else None
             receipt.write_receipt(results / job)
             self.on.get("collected", lambda _args: None)(args)
             return 0, b"COLLECTED\n"
@@ -316,6 +316,34 @@ class JoinedPathTests(Joined):
         node = next(e["detail"] for e in view["events"] if e["kind"] == "graph_node")
         self.assertEqual((view["status"], node["error"]), ("failed", "no_change"), view)
         self.assertEqual(len(wire.verbs("submit")), 1)
+
+    def after_a_failure(self, reason):
+        """One job that fails for this reason, with a good candidate and a second session ready to repair it."""
+        self.fixture()
+        wire, grant = Wire(finishes="FAILED", fails=reason), self.grant()
+        with Daemon(attempt(GOOD) + attempt(ALSO_WRONG, GOOD)) as daemon:
+            self.assert_waiting(self.graph(daemon))
+            job = self.step(wire, grant)["job"]
+            view = self.graph()
+        self.assertEqual(len(wire.verbs("submit")), 1)
+        self.assertIsNotNone(self.checkpoint(SETTLED.format("a", 1))["receipt_sha256"])  # a checked receipt came down
+        repairs = [e["detail"]["error"] for e in view["events"] if e["kind"] == "furnace_repair"]
+        return job, view, repairs, len(daemon.requests)
+
+    def test_a_job_ended_by_guard_memory_or_wall_limit_is_not_judged_and_not_repaired(self):
+        for reason in ("GUARD", "OOM", "TIMEOUT"):
+            with self.subTest(reason=reason):
+                job, view, repairs, chats = self.after_a_failure(reason)
+                self.assertEqual((job, repairs, chats), ("infrastructure_failed", [], 2), view)
+                self.assertEqual((view["status"], view["artifact"]), ("failed", None), view)
+                node = next(e["detail"] for e in view["events"] if e["kind"] == "graph_node")
+                self.assertEqual((node["error"], node["furnace"]["job_status"]),
+                                 ("furnace_job_not_usable", "infrastructure_failed"))
+
+    def test_a_job_whose_tests_failed_is_judged_and_repaired(self):
+        job, view, repairs, chats = self.after_a_failure("EXIT")
+        self.assertEqual((job, repairs, chats), ("task_failed", ["furnace_job_failed"], 4), view)
+        self.assert_waiting(view, 2)
 
     def test_the_grant_count_bounds_the_sends(self):
         wire, grant = Wire(), self.grant(count=1)

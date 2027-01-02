@@ -503,17 +503,24 @@ class FurnaceTests(unittest.TestCase):
         furnace.run(refused.operation, "status", fake, binding=binding)
         permit_cancel(refused, principal="controller", now=now, expires_at=now + 600)
 
-    def test_the_default_client_refuses_the_candidate_source(self):
-        self.assertNotEqual(furnace.CANDIDATE_CLIENT_PIN, furnace.CLIENT_PIN)
+    def test_the_default_client_refuses_the_previous_source(self):
+        self.assertEqual(furnace.CANDIDATE_CLIENT_PIN, furnace.CLIENT_PIN)
         self.assertEqual((furnace.CLIENT_PIN.commit, furnace.CLIENT_PIN.catalog_sha256),
                          (furnace.TOADSTOOL_COMMIT, furnace.CATALOG_SHA256))
-        self.assertIs(furnace.ToadRemote.supports_admission_cutoff, False)
+        self.assertIs(furnace.ToadRemote.supports_admission_cutoff, True)
         op = furnace.Operation.load(self.config)
         with mock.patch.object(furnace, "git", side_effect=lambda _repo, *args, **_: {
             "--show-toplevel": str(op.client_checkout).encode(),
-            "HEAD": furnace.CANDIDATE_CLIENT_PIN.commit.encode(),
+            "HEAD": b"ef6c3395c725ed146de6e5d46144a1dfeabd8288",
         }.get(args[-1], b"")), self.assertRaisesRegex(furnace.FurnaceError, "reviewed_toadstool_checkout_required"):
             furnace.ToadRemote(op)
+
+    def test_the_documents_name_the_pin_and_the_candidate_in_use(self):
+        docs = Path(__file__).resolve().parents[1] / "docs/resurrectio"
+        adapter, runbook = ((docs / name).read_text() for name in ("FURNACE_ADAPTER.md", "R420_RUNBOOK.md"))
+        self.assertIn(f"`furnace.CANDIDATE_CLIENT_PIN` is `{furnace.CANDIDATE_CLIENT_PIN.commit}`", adapter)
+        self.assertIn(furnace.CANDIDATE_CLIENT_PIN.files_sha256, adapter)
+        self.assertIn(f"supported ToadstoolOS source revision is `{furnace.CLIENT_PIN.commit}`", runbook)
 
     def test_the_client_files_must_be_the_reviewed_bytes_whatever_git_status_says(self):
         folder = self.repo / furnace.CLIENT_FILES

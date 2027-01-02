@@ -90,7 +90,7 @@ class JoinedRunTests(unittest.TestCase):
         code, last = self.execute(GOOD, image="f" * 40)  # she runs another image
         self.assertEqual((code, last["outcome"]), (1, "held"))
         self.assert_not_started()
-        self.wire.supports_admission_cutoff, self.wire.calls = False, []  # the pin as it is today
+        self.wire.supports_admission_cutoff, self.wire.calls = False, []  # as the pin was until 2027-01-02
         code, last = self.execute(GOOD)
         self.assertEqual((code, last["outcome"], self.wire.calls), (1, "held", []))  # she is not even asked
         self.wire.supports_admission_cutoff = True
@@ -258,6 +258,21 @@ class JoinedRunTests(unittest.TestCase):
             with self.subTest(replies=len(replies)):
                 code, last = self.execute(replies)
                 self.assertEqual((code, last["outcome"], last["rejected"]), (1, "red", ["oracle_rejected"]), self.lines)
+                self.assertEqual(len(self.wire.verbs("submit")), 1)
+            self.doCleanups()
+            self.setUp()
+
+    def test_only_a_job_whose_tests_failed_is_red(self):
+        cases = [(reason, "neither", [], "infrastructure_failed", 2) for reason in ("GUARD", "OOM", "TIMEOUT")]
+        cases.append(("EXIT", "red", ["furnace_job_failed"], "task_failed", 4))
+        for reason, outcome, rejected, job, chats in cases:
+            with self.subTest(reason=reason):
+                self.wire.finishes, self.wire.fails = "FAILED", reason
+                # The oracle would reject the first candidate, so judging a job that says nothing shows as red.
+                code, last = self.execute([*OVERFIT, [write(NORMALIZE_SOLUTION.encode(), OVERFIT_BYTES)], None])
+                self.assertEqual((code, last["outcome"], last["rejected"], last["job"], self.chats),
+                                 (1, outcome, rejected, [job], chats), self.lines)
+                self.assertIsNone(last["stopped"])
                 self.assertEqual(len(self.wire.verbs("submit")), 1)
             self.doCleanups()
             self.setUp()
