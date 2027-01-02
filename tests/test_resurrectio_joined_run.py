@@ -268,7 +268,8 @@ class JoinedRunTests(unittest.TestCase):
         for reason, outcome, rejected, job, chats in cases:
             with self.subTest(reason=reason):
                 self.wire.finishes, self.wire.fails = "FAILED", reason
-                code, last = self.execute([*GOOD, [write(OVERFIT_BYTES, NORMALIZE_SOLUTION.encode())], None])
+                # The oracle would reject the first candidate, so judging a job that says nothing shows as red.
+                code, last = self.execute([*OVERFIT, [write(NORMALIZE_SOLUTION.encode(), OVERFIT_BYTES)], None])
                 self.assertEqual((code, last["outcome"], last["rejected"], last["job"], self.chats),
                                  (1, outcome, rejected, [job], chats), self.lines)
                 self.assertIsNone(last["stopped"])

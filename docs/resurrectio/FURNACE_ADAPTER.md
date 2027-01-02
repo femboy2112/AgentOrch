@@ -130,7 +130,8 @@ Until 2027-01-02 the candidate was `8df5b858`. RC.9 was cut from the later commi
 client did not change: read from the Git objects of both commits, `scripts/mycelium` is the same tree
 (`3b5c700570fcd8f4bdbe32464b0422a501663a86`, 132 files), and `client_digest` of each is
 `2ffd045469bac2f74b278846e45b20fe46adb0ec527bc4b47fbb30fedbcbc43f`. The nine files that differ are boot pictures, their
-theme, and checks and tests of them. The wire tests are **NOT RUN** at the new commit.
+theme, and checks and tests of them. The wire tests passed at the new commit on 2027-01-02, on AgentOrch `28c399f0`
+(198 passed, none skipped; the controller's report).
 
 `CLIENT_PIN` may take the candidate's value when all of this holds, and not before:
 
@@ -144,9 +145,9 @@ theme, and checks and tests of them. The wire tests are **NOT RUN** at the new c
    pin, so afterwards the adapter refuses the old records and prepared handoffs. Every graph run has ended too:
    `furnace.py` is part of the runtime fingerprint, and a run from before the change cannot be resumed after it.
    *UNKNOWN here: for the controller to look.*
-4. The tests below pass with no skips on the exact AgentOrch head, with clean checkouts of both commits. *NOT RUN with
-   this candidate.*
-5. The owner says yes. The pin is the owner's to move. *Not given.*
+4. The tests below pass with no skips on the exact AgentOrch head, with clean checkouts of both commits. *2027-01-02:
+   the controller reports them passed on `28c399f0`. NOT RUN on any later head.*
+5. The owner says yes. The pin is the owner's to move. *2027-01-02: given, the controller reports.*
 
 Adopting it enrolls no key and qualifies nothing on the server.
 
@@ -188,10 +189,16 @@ Documents, in the same commit:
   fails until it is right;
 - [master graph](MASTER_GRAPH.md), "With the adopted client pin, a bound send is refused";
 - [run packet](JOINED_RUN_PACKET.md), hold 2: "has **not** been moved" and what the broker answers today;
+- [acceptance companion](REMOTE_COMPUTE_ACCEPTANCE.md): point A, "With the adopted client pin no bound job can be sent at
+  all"; section 5, "after the client pin has moved"; and its line numbers `X/furnace.py:N` above 49, each 8 less, because
+  the block above is 8 lines shorter;
+- here too: "**NOT MADE.**" at the top of this section; "the pinned real `toad-remote` client" under "Observed evidence",
+  which was the old pin; and "between the pinned client and the candidate" in the section below;
 - the comment "the pin as it is today" at `tests/test_resurrectio_joined_run.py:93`. That test and
   `test_the_adopted_client_without_a_cutoff_sends_nothing` set the missing cutoff by themselves and go on passing.
 
-[Campaign evidence](CAMPAIGN_EVIDENCE.md) keeps the old commit: it says what was used that day.
+[Campaign evidence](CAMPAIGN_EVIDENCE.md) and the [HEPHAESTUS order](../OPERATION-HEPHAESTUS.md) keep the old commit: they
+say what was used, or ordered, that day.
 
 After the move `AGY_TOADSTOOL_CHECKOUT` and `AGY_TOADSTOOL_CUTOFF_FIXTURE` both name a clean checkout of the new pin.
 `test_reviewed_client_and_server_over_the_upstream_fake_transport` then drives an unbound send over the new client, which
