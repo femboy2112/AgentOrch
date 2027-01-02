@@ -68,10 +68,10 @@ say no.
 
 1. This work reviewed and on `main`, and `--rehearse` green on that commit.
 2. RC.9 installed and running on the R420: RC.8 has no admission cutoff. The controller reports it running since
-   2027-01-02, built from `1396862bc769d78e1cdab13729f1bed94238822b`; `--check` asks the R420 itself. Then the
-   AgentOrch client pin moved to the client of that release, by the [one commit written out](FURNACE_ADAPTER.md#the-one-commit-that-moves-the-pin)
-   and under the five conditions above it. The pin is protected
-   and has **not** been moved. Today the broker answers `reviewed_admission_cutoff_required` before it
+   2027-01-02, built from `1396862bc769d78e1cdab13729f1bed94238822b`; `--check` asks the R420 itself. The
+   AgentOrch client pin is moved to the client of that release by the [one commit written out](FURNACE_ADAPTER.md#the-one-commit-that-moves-the-pin),
+   which is the one that wrote this line. This hold closes when that commit is on `main`, under the five conditions
+   above it. On a checkout from before it the broker answers `reviewed_admission_cutoff_required` before it
    counts or records anything, and sends nothing.
 3. The job-only Furnace principal enrolled, ownership enforced, `doctor` and `ready` passing. Job keys are gone
    after each restart, so this comes after the RC.9 one.

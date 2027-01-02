@@ -90,7 +90,7 @@ class JoinedRunTests(unittest.TestCase):
         code, last = self.execute(GOOD, image="f" * 40)  # she runs another image
         self.assertEqual((code, last["outcome"]), (1, "held"))
         self.assert_not_started()
-        self.wire.supports_admission_cutoff, self.wire.calls = False, []  # the pin as it is today
+        self.wire.supports_admission_cutoff, self.wire.calls = False, []  # as the pin was until 2027-01-02
         code, last = self.execute(GOOD)
         self.assertEqual((code, last["outcome"], self.wire.calls), (1, "held", []))  # she is not even asked
         self.wire.supports_admission_cutoff = True

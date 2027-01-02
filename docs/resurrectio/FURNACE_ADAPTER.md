@@ -1,6 +1,6 @@
 # Furnace adapter qualification
 
-The operator CLI uses the scoped catalog in ToadstoolOS `ef6c3395c725ed146de6e5d46144a1dfeabd8288`. `git ls-remote --symref origin HEAD` reported that commit as `main` and the selected checkout matched. The catalog digest is `a863e1d007cdec28e7e5bc87f3afa6663cfd5de4bd99570a3821a7f1886e6f42`. The client came from blob `4c5cf53ea91d02d8fdcf7019b3153d1d8b9477f6`. [Furnace agent guide](https://github.com/femboy2112/ToadstoolOS/blob/ef6c3395c725ed146de6e5d46144a1dfeabd8288/docs/FURNACE-AGENTS.md) · [Client source](https://github.com/femboy2112/ToadstoolOS/blob/ef6c3395c725ed146de6e5d46144a1dfeabd8288/scripts/mycelium/toad-remote) · [Catalog](https://github.com/femboy2112/ToadstoolOS/blob/ef6c3395c725ed146de6e5d46144a1dfeabd8288/scripts/mycelium/job_catalog.py)
+The operator CLI uses the scoped catalog in ToadstoolOS `1396862bc769d78e1cdab13729f1bed94238822b`. That commit was `main` there, as last fetched, on 2027-01-02. The catalog digest is `a863e1d007cdec28e7e5bc87f3afa6663cfd5de4bd99570a3821a7f1886e6f42`, the same as at the previous pin, `ef6c3395c725ed146de6e5d46144a1dfeabd8288`. The client is blob `3f07fb402f6bd4f85caece896559413712cbd34e`. [Furnace agent guide](https://github.com/femboy2112/ToadstoolOS/blob/1396862bc769d78e1cdab13729f1bed94238822b/docs/FURNACE-AGENTS.md) · [Client source](https://github.com/femboy2112/ToadstoolOS/blob/1396862bc769d78e1cdab13729f1bed94238822b/scripts/mycelium/toad-remote) · [Catalog](https://github.com/femboy2112/ToadstoolOS/blob/1396862bc769d78e1cdab13729f1bed94238822b/scripts/mycelium/job_catalog.py)
 
 ## Approved synthetic job
 
@@ -45,7 +45,7 @@ AGY_TOADSTOOL_CHECKOUT=/workspace/femboy2112/toadstoolos \
   python -B -m unittest discover -s tests -p test_resurrectio_furnace.py -v
 ```
 
-14 tests passed in 7.001 s. The optional test used the pinned real `toad-remote` client and real server through ToadstoolOS's fake pipe transport and simulated job principal, guard and systemd. The transport dropped the send reply and the adapter resumed collection by ID. One synthetic job was sent and collected once. The server's spec exactly matched the adapter's locally sealed source digest and parameters. Without `AGY_TOADSTOOL_CHECKOUT`, the 13 adapter tests run and this test is skipped.
+14 tests passed in 7.001 s. The optional test used the real `toad-remote` client of the pin of that day (`ef6c3395`) and real server through ToadstoolOS's fake pipe transport and simulated job principal, guard and systemd. The transport dropped the send reply and the adapter resumed collection by ID. One synthetic job was sent and collected once. The server's spec exactly matched the adapter's locally sealed source digest and parameters. Without `AGY_TOADSTOOL_CHECKOUT`, the 13 adapter tests run and this test is skipped.
 
 From ToadstoolOS, `python -B -m unittest discover -s tests -p test_furnace_spec.py -v` passed 11 tests and `python -B -m unittest discover -s tests -p test_furnace_collect.py -v` passed 8 tests. `/usr/bin/python3 -IB scripts/mycelium/toad-remote {ready,submit,collect} --help` was inspected one verb at a time. The ToadstoolOS worktree stayed clean.
 
@@ -73,9 +73,9 @@ archive bytes, the job-only principal and grant expiry. The original intent reco
 `recover_binding` loads the original approved descriptor for status or collection after expiry. The adapter
 refuses a changed binding and never resends an existing intent.
 
-The pinned client lacks a reviewed admission deadline, so the adapter refuses a bound submit before client contact
-or creation of a send intent. With a fixture client that declares support, the adapter forwards the exact grant
-expiry as `submit --admit-before` in UTC. That client uses the deadline before starting the upload and asks the
+The pinned client has a reviewed admission deadline. The adapter forwards the exact grant expiry as
+`submit --admit-before` in UTC. With a client that does not declare support, it refuses a bound submit before client
+contact or creation of a send intent. The pinned client uses the deadline before starting the upload and asks the
 server to hold its saving of the job to it. The expiry bounds when the job is saved on the server, not when it
 starts or ends, and it is not an atomic expiry: see "When a job counts as saved" in ToadstoolOS
 `docs/FURNACE-REFERENCE.md`. A job saved late ends `CANCELED (ADMISSION_CUTOFF)` without being launched, and the
@@ -112,7 +112,7 @@ A bound `cancel` needs the grant to be unexpired, or a separate cancel permit. T
 The permit is the adapter's rule. The server does not know of it: there the job key may cancel its own jobs at any
 time, and the console can always stop a job. There is no command line for bound operations.
 
-### The client pin, and the candidate that is not adopted
+### The client pin
 
 The pin is one value, `furnace.CLIENT_PIN`: the commit, the SHA-256 over the name and bytes of every file under
 `scripts/mycelium` (`client_digest`), the catalog digest and whether the client holds a submit to an admission
@@ -122,9 +122,9 @@ catalog against what the server reports. Python's own `__pycache__` is outside t
 with `-X pycache_prefix` on a folder that does not exist, so it reads no bytecode from beside the reviewed files.
 
 `furnace.CANDIDATE_CLIENT_PIN` is `1396862bc769d78e1cdab13729f1bed94238822b` (client blob
-`3f07fb402f6bd4f85caece896559413712cbd34e`, catalog unchanged), on ToadstoolOS `main`. It is **not adopted**. Only the
-offline wire tests use it, through `AGY_TOADSTOOL_CUTOFF_FIXTURE`. `ToadRemote` still accepts `CLIENT_PIN` alone and a
-bound submit is refused.
+`3f07fb402f6bd4f85caece896559413712cbd34e`, catalog unchanged), on ToadstoolOS `main`. It is **adopted**: `CLIENT_PIN` is
+the same value, and no newer one is proposed. `ToadRemote` accepts `CLIENT_PIN` alone. The offline wire tests reach it
+through `AGY_TOADSTOOL_CUTOFF_FIXTURE`.
 
 Until 2027-01-02 the candidate was `8df5b858`. RC.9 was cut from the later commit, so the candidate moved with it. The
 client did not change: read from the Git objects of both commits, `scripts/mycelium` is the same tree
@@ -133,7 +133,7 @@ client did not change: read from the Git objects of both commits, `scripts/mycel
 theme, and checks and tests of them. The wire tests passed at the new commit on 2027-01-02, on AgentOrch `28c399f0`
 (198 passed, none skipped; the controller's report).
 
-`CLIENT_PIN` may take the candidate's value when all of this holds, and not before:
+The commit that gives `CLIENT_PIN` this value may go to `main` when all of this holds, and not before:
 
 1. That exact commit is on ToadstoolOS `main` and its full gate is green on that head. If the installed release is cut
    from another commit, the candidate changes first (commit and `client_digest` of a clean checkout) and the wire tests
@@ -153,8 +153,8 @@ Adopting it enrolls no key and qualifies nothing on the server.
 
 ### The one commit that moves the pin
 
-**NOT MADE.** This is the whole change, for the day the five conditions hold. Line numbers are of the commit that wrote
-this section.
+**MADE** on 2027-01-02, in the commit that wrote this line, and NOT TESTED by it: conditions 3 and 4 were open. This is the
+whole change. Line numbers, and "now", are of the commit before it.
 
 `agy_orchestrator/execution/furnace.py:35-49`, both pins and the comment between them, becomes:
 
@@ -208,7 +208,7 @@ condition 3 again.
 ### What the two clients say differently
 
 What the six verbs the adapter uses (`doctor`, `ready`, `submit`, `status`, `collect`, `cancel`) say differently
-between the pinned client and the candidate, read from the source and not yet seen in a test:
+between the previous pin (`ef6c3395`) and the present one, read from the source and not yet seen in a test:
 
 | Change | What the adapter makes of it |
 | --- | --- |

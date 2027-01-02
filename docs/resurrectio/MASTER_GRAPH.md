@@ -88,8 +88,9 @@ deadline covers the broker and the job too.
 The handoff records that NAS custody is required. Nothing in this path checks it: `review_required` means
 reviewed by nobody yet.
 
-With the adopted client pin, a bound send is refused (`reviewed_admission_cutoff_required`). The joined path
-has run on fixtures only, the candidate client and server over their fake pipes included.
+The adopted client pin has the admission cutoff, so a bound send is no longer refused for want of one. A client without
+it still is (`reviewed_admission_cutoff_required`). The joined path has run on fixtures only, the client and server of
+that commit over their fake pipes included.
 
 The offline checks run with a loopback model fixture and the kernel verifier. They cover read/write projection, scope and dependency refusal, no-op and green-baseline controls, restart after session completion, and separately green siblings whose interaction fails on the joined tree.
 

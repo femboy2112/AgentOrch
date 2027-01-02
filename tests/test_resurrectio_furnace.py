@@ -503,15 +503,15 @@ class FurnaceTests(unittest.TestCase):
         furnace.run(refused.operation, "status", fake, binding=binding)
         permit_cancel(refused, principal="controller", now=now, expires_at=now + 600)
 
-    def test_the_default_client_refuses_the_candidate_source(self):
-        self.assertNotEqual(furnace.CANDIDATE_CLIENT_PIN, furnace.CLIENT_PIN)
+    def test_the_default_client_refuses_the_previous_source(self):
+        self.assertEqual(furnace.CANDIDATE_CLIENT_PIN, furnace.CLIENT_PIN)
         self.assertEqual((furnace.CLIENT_PIN.commit, furnace.CLIENT_PIN.catalog_sha256),
                          (furnace.TOADSTOOL_COMMIT, furnace.CATALOG_SHA256))
-        self.assertIs(furnace.ToadRemote.supports_admission_cutoff, False)
+        self.assertIs(furnace.ToadRemote.supports_admission_cutoff, True)
         op = furnace.Operation.load(self.config)
         with mock.patch.object(furnace, "git", side_effect=lambda _repo, *args, **_: {
             "--show-toplevel": str(op.client_checkout).encode(),
-            "HEAD": furnace.CANDIDATE_CLIENT_PIN.commit.encode(),
+            "HEAD": b"ef6c3395c725ed146de6e5d46144a1dfeabd8288",
         }.get(args[-1], b"")), self.assertRaisesRegex(furnace.FurnaceError, "reviewed_toadstool_checkout_required"):
             furnace.ToadRemote(op)
 

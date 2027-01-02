@@ -33,20 +33,12 @@ class ClientPin:
 
 
 CLIENT_PIN = ClientPin(
-    commit="ef6c3395c725ed146de6e5d46144a1dfeabd8288",
-    files_sha256="c365486bc8a8a228245f362ce92a02fd598e2c0e23f55f940ec3d753f20e6a9e",
-    catalog_sha256="a863e1d007cdec28e7e5bc87f3afa6663cfd5de4bd99570a3821a7f1886e6f42",
-    admission_cutoff=False,
-)
-# CANDIDATE, NOT ADOPTED. Nothing runs from this: ToadRemote accepts CLIENT_PIN alone. The offline wire tests
-# drive it. Adopting it is one reviewed commit, written out in docs/resurrectio/FURNACE_ADAPTER.md, and the
-# owner's to allow.
-CANDIDATE_CLIENT_PIN = ClientPin(
     commit="1396862bc769d78e1cdab13729f1bed94238822b",
     files_sha256="2ffd045469bac2f74b278846e45b20fe46adb0ec527bc4b47fbb30fedbcbc43f",
     catalog_sha256="a863e1d007cdec28e7e5bc87f3afa6663cfd5de4bd99570a3821a7f1886e6f42",
     admission_cutoff=True,
 )
+CANDIDATE_CLIENT_PIN = CLIENT_PIN  # adopted: no newer one is proposed
 TOADSTOOL_COMMIT, CATALOG_SHA256 = CLIENT_PIN.commit, CLIENT_PIN.catalog_sha256
 CLIENT_FILES = "scripts/mycelium"
 RECIPES = {

@@ -63,7 +63,7 @@ uncertain admission. Any further cloud task requires an approved source revision
 ## 3. Qualify a scoped Furnace job separately
 
 Follow the current ToadstoolOS operating instructions from its clean checkout. The adapter's
-supported ToadstoolOS source revision is `ef6c3395c725ed146de6e5d46144a1dfeabd8288`. This pin
+supported ToadstoolOS source revision is `1396862bc769d78e1cdab13729f1bed94238822b`. This pin
 identifies the client contract; record the installed image and actual server capabilities separately.
 After owner approval for a hardware probe, use the enrolled job-only identity and inspect
 `scripts/mycelium/toad-remote ready --for catalog`. Check required recipe, guard, memory and lease
