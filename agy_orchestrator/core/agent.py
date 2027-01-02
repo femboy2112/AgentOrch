@@ -726,10 +726,12 @@ class AgentInstance(ABC):
     def _child_env(self) -> Optional[Dict[str, str]]:
         """Environment for the child subprocess: parent env, plus conservative
         worker resource bounds (issue #48), plus self.extra_env (which always
-        wins) and minus the Ollama key, which no CLI worker uses. Returns None to inherit the parent env unchanged when there is
+        wins) and minus the Ollama key, which no CLI worker uses. Returns None to
+        inherit the parent env unchanged when there is no key to drop and
         nothing to add — i.e. no extra_env AND resource bounding is disabled —
         preserving prior behavior exactly on that path."""
-        from agy_orchestrator.core.agents.ollama_worker import KEY_VARIABLE  # here: that package imports this module
+        # Imported here because that package imports this module.
+        from agy_orchestrator.core.agents.ollama_worker import KEY_VARIABLE
 
         parent = {name: value for name, value in os.environ.items() if name != KEY_VARIABLE}
         if _resource_bound_disabled():
