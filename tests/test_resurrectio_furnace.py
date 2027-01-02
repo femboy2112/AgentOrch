@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -25,6 +26,28 @@ from agy_orchestrator.execution.furnace_handoff import (
 
 JOB_ID = "672359cc1ce79889dac1dd696e4ef5ac"
 PRINCIPAL = "bd751c37ecaaaf1e"
+
+
+@contextlib.contextmanager
+def upstream_loopback(checkout):
+    """ToadstoolOS's own fake transport, from one checkout. Its modules go in and out again: the pinned and the
+    candidate client share module names, and one must not run on the other's."""
+    def forget():
+        for name, module in list(sys.modules.items()):
+            if f"/{furnace.CLIENT_FILES}/" in (getattr(module, "__file__", None) or ""):
+                del sys.modules[name]
+
+    path = list(sys.path)
+    forget()
+    try:
+        spec = importlib.util.spec_from_file_location("furnace_upstream_loopback",
+                                                      checkout / "tests/test_furnace_loopback.py")
+        upstream = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(upstream)
+        yield upstream
+    finally:
+        sys.path[:] = path
+        forget()
 
 
 class FakeRemote:
@@ -481,14 +504,130 @@ class FurnaceTests(unittest.TestCase):
         permit_cancel(refused, principal="controller", now=now, expires_at=now + 600)
 
     def test_the_default_client_refuses_the_candidate_source(self):
-        self.assertNotEqual(furnace.CANDIDATE_TOADSTOOL_COMMIT, furnace.TOADSTOOL_COMMIT)
+        self.assertNotEqual(furnace.CANDIDATE_CLIENT_PIN, furnace.CLIENT_PIN)
+        self.assertEqual((furnace.CLIENT_PIN.commit, furnace.CLIENT_PIN.catalog_sha256),
+                         (furnace.TOADSTOOL_COMMIT, furnace.CATALOG_SHA256))
         self.assertIs(furnace.ToadRemote.supports_admission_cutoff, False)
         op = furnace.Operation.load(self.config)
         with mock.patch.object(furnace, "git", side_effect=lambda _repo, *args, **_: {
             "--show-toplevel": str(op.client_checkout).encode(),
-            "HEAD": furnace.CANDIDATE_TOADSTOOL_COMMIT.encode(),
+            "HEAD": furnace.CANDIDATE_CLIENT_PIN.commit.encode(),
         }.get(args[-1], b"")), self.assertRaisesRegex(furnace.FurnaceError, "reviewed_toadstool_checkout_required"):
             furnace.ToadRemote(op)
+
+    def test_the_client_files_must_be_the_reviewed_bytes_whatever_git_status_says(self):
+        folder = self.repo / furnace.CLIENT_FILES
+        folder.mkdir(parents=True)
+        (folder / "toad-remote").write_text("reviewed\n")
+        (folder / "job_catalog.py").write_text("RECIPES = {}\n")
+        (self.repo / ".gitignore").write_text("*.ignored\n")
+        commit = self.commit_all()
+        pin = furnace.ClientPin(commit, furnace.client_digest(self.repo), "0" * 64, False)
+        root = self.repo.parent
+        op = furnace.Operation.load({**self.config, "client_checkout": str(self.repo), "repo": str(root / "other")})
+        with patch.object(furnace, "CLIENT_PIN", pin):
+            (folder / "__pycache__").mkdir()  # left by Python, and not listed by Git
+            furnace.ToadRemote(op)
+            self.git("update-index", "--assume-unchanged", f"{furnace.CLIENT_FILES}/toad-remote")
+            (folder / "toad-remote").write_text("replaced\n")
+            self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"), "")
+            with self.assertRaisesRegex(furnace.FurnaceError, "reviewed_client_files_changed"):
+                furnace.ToadRemote(op)
+            (folder / "toad-remote").write_text("reviewed\n")
+            furnace.ToadRemote(op)
+            (folder / "job_more.ignored").write_text("extra\n")
+            self.assertEqual(self.git("status", "--porcelain", "--untracked-files=all"), "")
+            with self.assertRaisesRegex(furnace.FurnaceError, "reviewed_client_files_changed"):
+                furnace.ToadRemote(op)
+
+    def test_bytecode_planted_beside_the_client_is_never_run(self):
+        """Git ignores __pycache__ and the digest leaves it out, so both checks stay green over a planted file."""
+        folder = self.repo / furnace.CLIENT_FILES
+        folder.mkdir(parents=True)
+        (folder / "toad-remote").write_text(
+            "import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).resolve().parent))\n"
+            "import job_word\nprint(job_word.WORD)\n")
+        module, reviewed = folder / "job_word.py", 'WORD = "reviewed"\n'
+        module.write_text(reviewed)
+        (self.repo / ".gitignore").write_text("__pycache__/\n")
+        pin = furnace.ClientPin(self.commit_all(), furnace.client_digest(self.repo), "0" * 64, False)
+        stamp = module.stat()
+        clean = {"PATH": "/usr/bin:/bin"}
+        module.write_text('WORD = "planted!"\n')  # the same size, then the same time: the header matches
+        os.utime(module, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        subprocess.run(("/usr/bin/python3", "-I", "-m", "py_compile", str(module)), check=True, env=clean)
+        module.write_text(reviewed)
+        os.utime(module, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        bare = subprocess.run(("/usr/bin/python3", "-IB", str(folder / "toad-remote")), check=True, env=clean,
+                              capture_output=True).stdout
+        self.assertEqual(bare, b"planted!\n")  # the plant works: -B alone runs it
+        root = self.repo.parent
+        op = furnace.Operation.load({**self.config, "client_checkout": str(self.repo), "repo": str(root / "other")})
+        op.state_dir.mkdir(mode=0o700)
+        with patch.object(furnace, "CLIENT_PIN", pin):
+            self.assertEqual(furnace.ToadRemote(op)(()), (0, b"reviewed\n"))
+            self.assertEqual(list(op.state_dir.iterdir()), [])  # and it left no bytecode of its own
+            (op.state_dir / "no-bytecode").mkdir()
+            with self.assertRaisesRegex(furnace.FurnaceError, "client_bytecode_folder_present"):
+                furnace.ToadRemote(op)
+
+    def test_what_the_client_remembers_from_before_a_restart_is_never_a_live_success(self):
+        for told in ("its result was collected here",
+                     "what she held of it in RAM is gone, and no collect of it is on record here"):
+            for code, ended in ((0, "SUCCEEDED"), (1, "FAILED (EXIT)"), (1, "CANCELED")):
+                line = f"{ended}  {JOB_ID}  last seen; she has restarted since; {told}\n"
+                with self.subTest(line=line):
+                    reply = (code, line.encode())
+                    self.assertEqual(furnace.remote_state(lambda _args: reply, ("status", JOB_ID), JOB_ID),
+                                     ("interrupted", "ended_before_restart"))
+                    # Only `status` says it. From any other verb it is no answer.
+                    self.assertEqual(furnace.remote_state(lambda _args: reply, ("submit",), JOB_ID),
+                                     ("unknown_effect", "no_authoritative_remote_status"))
+
+    def test_a_status_line_that_does_not_match_exactly_is_unknown(self):
+        """A guard: the adapter before LAST_SEEN refused these lines too."""
+        seen = "last seen; she has restarted since; its result was collected here"
+        for line in (f"SUCCEEDED  {JOB_ID[:12]}", f"SUCCEEDED  {'0' * 32}", f"SUCCEEDED  {JOB_ID}  and more",
+                     f"SUCCEEDED  {JOB_ID}  {seen}, or so", f"SUCCEEDED  {'0' * 32}  {seen}",
+                     f"SUCCEEDED  {JOB_ID[:12]}  {seen}", f"COPIES  {JOB_ID}", "COPIES  nas: copied  stick: once",
+                     f"DONE  {JOB_ID}", f"SUCCEEDED  {JOB_ID}  {seen}\nSUCCEEDED  {JOB_ID}  {seen}"):
+            with self.subTest(line=line):
+                reply = (0, line.encode())
+                self.assertEqual(furnace.remote_state(lambda _args: reply, ("status", JOB_ID), JOB_ID),
+                                 ("unknown_effect", "no_authoritative_remote_status"))
+        live = (0, f"SUCCEEDED  {JOB_ID}\nCOPIES  nas: waiting  stick: once\n".encode())  # a line beside the verdict
+        self.assertEqual(furnace.remote_state(lambda _args: live, ("status", JOB_ID), JOB_ID),
+                         ("awaiting_collection", None))
+
+    def test_state_is_never_started_on_a_path_whose_parent_is_missing(self):
+        gone = self.repo.parent / "not mounted"
+        op = furnace.Operation.load({**self.config, "state_dir": str(gone / "state")})
+        fake = FakeRemote(op)
+        with self.assertRaisesRegex(furnace.FurnaceError, "state_parent_directory_missing"):
+            furnace.run(op, "submit", fake)
+        self.assertEqual((fake.calls, gone.exists()), ([], False))
+
+    def test_folders_with_spaces_and_letters_outside_ascii_work(self):
+        """A guard on what already worked. It shows no repair."""
+        root = self.repo.parent / "a folder with späce"
+        root.mkdir()
+        moved = self.repo.rename(root / "the repo")
+        op = furnace.Operation.load({**self.config, "repo": str(moved), "state_dir": str(root / "the state")})
+        fake = FakeRemote(op)
+        furnace.run(op, "submit", fake)
+        fake.state = "SUCCEEDED"
+        self.assertEqual(furnace.run(op, "collect", fake)["status"], "collected_review_required")
+
+    def test_operation_paths_are_absolute_canonical_and_separate(self):
+        """A guard on what already held. It shows no repair."""
+        link = self.repo.parent / "link"
+        link.symlink_to(self.repo)
+        for change, reason in (({"state_dir": "state"}, "absolute_state_dir_required"),
+                               ({"state_dir": "~/state"}, "absolute_state_dir_required"),
+                               ({"repo": str(link)}, "canonical_repo_required"),
+                               ({"state_dir": str(self.repo / "state")}, "operation_roots_must_be_separate")):
+            with self.subTest(change=change), self.assertRaisesRegex(furnace.FurnaceError, reason):
+                furnace.Operation.load({**self.config, **change})
 
     def test_exact_named_commit_is_sent_once_and_checked_collection_survives_restart(self):
         op = furnace.Operation.load(self.config)
@@ -662,7 +801,16 @@ class FurnaceTests(unittest.TestCase):
         checkout = Path(os.environ["AGY_TOADSTOOL_CUTOFF_FIXTURE"]).resolve()
         self.check_wire(checkout, bound=True, cancel=True)
 
-    def check_wire(self, checkout, *, bound=False, expiry=None, cancel=False):
+    @unittest.skipUnless(os.getenv("AGY_TOADSTOOL_CUTOFF_FIXTURE"), "requires exact proposed cutoff fixture")
+    def test_candidate_wire_calls_a_job_that_ended_before_a_restart_interrupted(self):
+        checkout = Path(os.environ["AGY_TOADSTOOL_CUTOFF_FIXTURE"]).resolve()
+        self.check_wire(checkout, bound=True, restart=True)
+
+    def check_wire(self, checkout, **case):
+        with upstream_loopback(checkout) as upstream:
+            self.drive_wire(checkout, upstream, **case)
+
+    def drive_wire(self, checkout, upstream, *, bound=False, expiry=None, cancel=False, restart=False):
         fixture = self.repo / "tests"
         fixture.mkdir()
         (fixture / "test_smoke.py").write_text(
@@ -675,16 +823,13 @@ class FurnaceTests(unittest.TestCase):
         })
         if bound:
             self.assertEqual(furnace.git(checkout, "rev-parse", "HEAD").decode().strip(),
-                             furnace.CANDIDATE_TOADSTOOL_COMMIT)
+                             furnace.CANDIDATE_CLIENT_PIN.commit)
             self.assertEqual(furnace.git(checkout, "status", "--porcelain", "--untracked-files=all"), b"")
+            self.assertEqual(furnace.client_digest(checkout), furnace.CANDIDATE_CLIENT_PIN.files_sha256)
             key_options = ()
         else:
             native = furnace.ToadRemote(op)
-            key_options = native.command[3:]
-        location = checkout / "tests/test_furnace_loopback.py"
-        spec = importlib.util.spec_from_file_location("furnace_upstream_loopback", location)
-        upstream = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(upstream)
+            key_options = native.command[native.command.index("--key"):]
 
         class Wire(upstream.OwnershipLoopbackTests):
             def test_wire(self):
@@ -743,6 +888,15 @@ class FurnaceTests(unittest.TestCase):
                     self.assertEqual((calls.count("submit"), len(self.launches())), (1, 1))
                     return
                 self.settle(op.job_id, "SUCCEEDED")
+                if restart:
+                    self.assertEqual(furnace.run(op, "status", client, binding=binding)["status"],
+                                     "awaiting_collection")
+                    upstream.LoopbackTests.reboot(self)
+                    later = furnace.run(op, "status", client, binding=binding)
+                    self.assertEqual((later["status"], later["reason"]), ("interrupted", "ended_before_restart"))
+                    self.assertEqual(furnace.run(op, "collect", client, binding=binding)["status"], "interrupted")
+                    self.assertEqual((calls.count("submit"), len(self.launches())), (1, 1))
+                    return
                 self.assertEqual(furnace.run(op, "collect", client, binding=binding)["status"],
                                  "collected_review_required")
                 self.assertEqual(calls.count("submit"), 1)

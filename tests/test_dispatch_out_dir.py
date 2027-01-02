@@ -14,6 +14,7 @@ land files inside AgentOrch itself. Three behaviours under test:
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import List, Optional
 
@@ -87,6 +88,21 @@ def test_default_dispatch_leaves_agent_cwd_unset(tmp_path, monkeypatch):
     assert _StubAgent.constructed[0].cwd is None
 
 
+def test_a_dispatch_reached_without_a_command_line_drops_the_ollama_key(tmp_path, monkeypatch):
+    """`uvicorn dashboard.server:app` and a direct import pass no main() of ours on the way to a worker."""
+    monkeypatch.setattr(dispatch_mod, "RUNS_DIR", tmp_path / "runs")
+    monkeypatch.setenv("OLLAMA_API_KEY", "fixture-not-a-key")
+    run_async, seen = _StubAgent.run_async, []
+
+    async def watched(self, piped_input=None):
+        seen.append("OLLAMA_API_KEY" in (self._child_env() or os.environ))
+        return await run_async(self, piped_input)
+
+    monkeypatch.setattr(_StubAgent, "run_async", watched)
+    assert dispatch_mod.dispatch("noop", mode="direct", generator_chain=["codex"]).success is True
+    assert seen == [False]
+
+
 def test_out_dir_pins_agent_cwd(tmp_path, monkeypatch):
     """With out_dir set, the agent's cwd is the resolved out_dir path."""
     monkeypatch.setattr(dispatch_mod, "RUNS_DIR", tmp_path / "runs")
@@ -96,8 +112,18 @@ def test_out_dir_pins_agent_cwd(tmp_path, monkeypatch):
     )
     assert result.success is True
     assert _StubAgent.constructed[0].cwd == str(target.resolve())
-    # out_dir is created on demand so workers can't fail on missing parents.
+    # out_dir itself is created on demand.
     assert target.exists() and target.is_dir()
+
+
+def test_out_dir_under_a_missing_parent_is_refused(tmp_path, monkeypatch):
+    """A typo or a disk that is not mounted: no worker may be given an empty tree in its place."""
+    monkeypatch.setattr(dispatch_mod, "RUNS_DIR", tmp_path / "runs")
+    gone = tmp_path / "not-mounted"
+    with pytest.raises(ValueError, match="parent folder does not exist"):
+        dispatch_mod.dispatch("noop", mode="direct", generator_chain=["codex"], out_dir=gone / "repo")
+    assert _StubAgent.constructed == []
+    assert not gone.exists() and not (tmp_path / "runs").exists()
 
 
 def test_run_artifacts_stay_under_runs_dir_even_with_out_dir(tmp_path, monkeypatch):
@@ -213,3 +239,25 @@ def test_verifier_runs_in_out_dir_not_project_root(tmp_path, monkeypatch):
     assert all(cwd == str(target.resolve()) for cwd in seen_cwds), (
         f"verifier ran in wrong directories: {seen_cwds}"
     )
+
+
+@pytest.mark.parametrize("route", [[], ["--detach"]])
+def test_cli_names_a_missing_parent_in_one_line_before_anything_is_accepted(tmp_path, monkeypatch, capsys, route):
+    from harness import cli
+
+    def never(*_a, **_k):
+        raise AssertionError("started")
+
+    monkeypatch.setattr(cli, "dispatch", never)
+    monkeypatch.setattr(cli, "_route_to_broker", never)
+    assert cli.main(["do", "noop", "--out-dir", str(tmp_path / "a" / "b"), *route]) == 1
+    err = capsys.readouterr().err
+    assert "parent folder does not exist" in err and "Traceback" not in err and not (tmp_path / "a").exists()
+
+
+def test_an_out_dir_that_is_a_file_or_of_nobody_is_refused_in_one_line(tmp_path):
+    (tmp_path / "file").write_text("")
+    for out_dir, why in ((tmp_path / "file", "not a folder"), ("~nobody-has-this-name/x", "~nobody-has-this-name")):
+        with pytest.raises(ValueError, match=why) as refused:
+            dispatch_mod.resolve_out_dir(out_dir)
+        assert "\n" not in str(refused.value)

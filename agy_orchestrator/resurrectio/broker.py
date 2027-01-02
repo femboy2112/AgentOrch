@@ -27,6 +27,7 @@ from agy_orchestrator.execution.furnace_handoff import (
 
 from .joined import (
     INTENT,
+    MAX_ATTEMPTS,
     PENDING,
     PROFILES,
     PROPOSAL,
@@ -107,7 +108,7 @@ def revoke(grant: JobGrant, *, principal: str) -> dict:
     """No further send under this grant ID. It takes no lock, so it works while a step is waiting."""
     if principal != grant.principal:
         raise Refused("wrong principal for this grant")
-    private_dir(grant.state_dir)
+    furnace.private_directory(grant.state_dir)
     path = _revocation(grant)
     path.parent.mkdir(mode=0o700, exist_ok=True)
     furnace.save_record(path, {"revoked": True})
@@ -138,7 +139,7 @@ def _held(state: Path, run_id: str, grant: JobGrant, principal: str):
     """The run and the grant's state, each under its lock, so no graph or second broker moves them."""
     if principal != grant.principal:
         raise Refused("wrong principal for this grant")
-    private_dir(grant.state_dir)
+    furnace.private_directory(grant.state_dir)
     for other in (state, grant.repository):
         if grant.state_dir.is_relative_to(other) or other.is_relative_to(grant.state_dir):
             raise Refused("broker state must be separate from run state and source")
@@ -245,9 +246,37 @@ class _LastCheck:
         return reply
 
 
-def _sent(op: furnace.Operation) -> bool:
-    """The adapter writes this record before it launches a send, so without it nothing was sent."""
-    return os.path.lexists(op.state_dir / f"{op.job_id}.json")
+def _require_counted(state_dir: Path, intent: dict) -> None:
+    """The grant counts an operation before the journal records it. So a folder whose count lacks a recorded one
+    is not the folder that counted it, or not all of it: emptied, moved or unmounted. It says nothing of what was
+    sent, counted or revoked."""
+    ledger = state_dir / "grants" / f"{intent['grant_id']}.json"
+    try:
+        counted = intent["operation"]["job_id"] in furnace.decode(furnace.file_bytes(ledger, furnace.MAX_JSON))["used"]
+    except FileNotFoundError:
+        counted = False
+    if not counted:
+        raise Uncertain("the grant state does not hold an operation this run recorded: is its disk mounted? "
+                        "It may have been sent")
+
+
+def _require_whole_state(journal, grant: JobGrant, task) -> None:
+    """Before a send: every operation this run recorded under this grant, not only the one in hand."""
+    for node in task.graph:
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            intent = journal.get(INTENT.format(node.id, attempt))
+            if intent is not None and intent["grant_id"] == grant.grant_id:
+                _require_counted(grant.state_dir, intent)
+
+
+def _sent(intent: dict) -> bool:
+    """The adapter writes this record before it launches a send, so without it nothing was sent. That holds only
+    in the folder that counted the operation."""
+    op = furnace.Operation.load(intent["operation"])
+    if os.path.lexists(op.state_dir / f"{op.job_id}.json"):
+        return True
+    _require_counted(op.state_dir, intent)
+    return False
 
 
 def _settle(journal, node_id: str, attempt: int, intent: dict | None, result: dict) -> dict:
@@ -290,12 +319,13 @@ def step(state: Path, run_id: str, grant: JobGrant, *, principal: str, client=No
         if settled is not None:
             return {"status": "settled", "job": settled["status"], "reason": settled["reason"]}
         intent = journal.get(INTENT.format(node.id, attempt))
-        if intent is not None and _sent(furnace.Operation.load(intent["operation"])):
+        if intent is not None and _sent(intent):
             # Reconciliation needs no live grant: revoking or expiry stops sends, not reading back.
             handoff = _handoff_grant(intent)
             client = client or furnace.ToadRemote(handoff.operation)
             return _reconcile(journal, node.id, attempt, intent, client,
                               recover_binding(handoff, principal=principal))
+        _require_whole_state(journal, grant, task)
         _may_send(journal, grant)
         # A client that cannot send is refused before anything is counted or recorded for it.
         client = client or furnace.ToadRemote(grant)
@@ -324,7 +354,7 @@ def cancel(state: Path, run_id: str, grant: JobGrant, *, principal: str, client=
         if journal.get(SETTLED.format(node.id, attempt)) is not None:
             return {"status": "idle"}
         intent = journal.get(INTENT.format(node.id, attempt))
-        if intent is None or not _sent(furnace.Operation.load(intent["operation"])):
+        if intent is None or not _sent(intent):
             _, commit = _candidate_repository(journal, task, node, record)
             return _settle(journal, node.id, attempt, None,
                            {"status": "cancelled", "reason": "cancelled_before_send", "commit": commit})

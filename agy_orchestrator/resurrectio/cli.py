@@ -19,6 +19,10 @@ from .state import Admission, Backpressure, Journal, Uncertain, lock, private_di
 MAX_QUEUED = 8
 
 
+def admission_root() -> Path:
+    return Path(pwd.getpwuid(os.getuid()).pw_dir) / ".local/state/agentorch-admission"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="harness resurrectio")
     parser.add_argument("--state-dir", required=True, type=Path, help="absolute private durable state directory")
@@ -47,6 +51,8 @@ def main(argv=None):
     clear.add_argument("--confirm-quiescent", action="store_true", required=True)
     args = parser.parse_args(argv)
     try:
+        if not args.state_dir.parent.is_dir():  # an empty state would forget every run, so none is started
+            raise Refused("the state directory's parent does not exist: is its disk mounted?")
         state = private_dir(args.state_dir)
         if args.command == "doctor":
             Sandbox(state).probe()
@@ -95,8 +101,7 @@ def main(argv=None):
             run_id = ids[0]
         elif args.command == "resume":
             run_id = args.id
-        home = Path(pwd.getpwuid(os.getuid()).pw_dir)
-        admission = Admission(home / ".local/state/agentorch-admission")
+        admission = Admission(admission_root())
         if args.command == "clear-inference":
             admission.clear()
             print(json.dumps({"inference": "cleared_by_operator"}))

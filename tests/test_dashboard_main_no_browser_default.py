@@ -9,6 +9,7 @@ opt-in via ``--browser``. This test guards the new default.
 """
 from __future__ import annotations
 
+import os
 import sys
 from unittest import mock
 
@@ -29,6 +30,16 @@ def _run(args: list[str]):
     ):
         dash_main.main()
         return wb_open, uv_run
+
+
+def test_the_server_does_not_start_with_the_ollama_key(monkeypatch):
+    """Its workers inherit its environment, and none of them uses that key."""
+    seen = []
+    monkeypatch.setenv("OLLAMA_API_KEY", "fixture-not-a-key")
+    monkeypatch.setattr(sys, "argv", ["python -m dashboard"])
+    monkeypatch.setattr("uvicorn.run", lambda *_a, **_k: seen.append("OLLAMA_API_KEY" in os.environ))
+    assert dash_main.main() == 0
+    assert seen == [False]
 
 
 def test_default_does_not_open_browser():

@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 from agy_orchestrator.core.agent import WATCHDOG_MARKER, AgentInstance
+from agy_orchestrator.core.agents.ollama_worker import KEY_VARIABLE
 from agy_orchestrator.core.calibration import append_live_row
 from agy_orchestrator.execution.graph_plan import (
     ChainPlan,
@@ -1594,6 +1595,20 @@ async def _run_reconciliation(
     return result
 
 
+def resolve_out_dir(out_dir) -> Path:
+    """The absolute folder the worker writes in. Its parent must be there already."""
+    try:
+        work_dir = Path(out_dir).expanduser().resolve() if out_dir else PROJECT_ROOT
+    except RuntimeError as exc:  # "~name" of nobody, or a ring of links
+        raise ValueError(f"--out-dir {out_dir}: {exc}") from None
+    if work_dir.exists() and not work_dir.is_dir():
+        raise ValueError(f"--out-dir {work_dir}: that is not a folder")
+    if not work_dir.parent.is_dir():
+        # A typo or a disk that is not mounted. Making the whole path would hand the worker an empty tree.
+        raise ValueError(f"--out-dir {work_dir}: its parent folder does not exist (is its disk mounted?)")
+    return work_dir
+
+
 async def dispatch_async(
     instruction: str,
     *,
@@ -1708,6 +1723,9 @@ async def dispatch_async(
     AgentOrch. The ``runs/<id>/`` artifacts always live under AgentOrch
     (they're orchestrator-internal logs, not user data).
     """
+    # Here too, for callers that pass no command line of ours (`uvicorn dashboard.server:app`, a direct import):
+    # no worker, verifier or hook uses this key, so none inherits it.
+    os.environ.pop(KEY_VARIABLE, None)
     ollama_bootstrap = roles.ollama_only()
     generator_chain = generator_chain or (["ollama"] if ollama_bootstrap else list(roles.GENERATOR_CHAIN))
     critic_chain = critic_chain or (["ollama"] if ollama_bootstrap else list(roles.CRITIC_CHAIN))
@@ -1821,20 +1839,14 @@ async def dispatch_async(
 
     # Where the worker actually writes files. Default = AgentOrch repo root,
     # which preserves the prior behaviour exactly.
-    work_dir = Path(out_dir).expanduser().resolve() if out_dir else PROJECT_ROOT
-    work_dir.mkdir(parents=True, exist_ok=True)
+    work_dir = resolve_out_dir(out_dir)
+    work_dir.mkdir(exist_ok=True)
 
     run_id = run_id or _dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
     run_dir = RUNS_DIR / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
     events_path = run_dir / "events.jsonl"
     events_path.touch()
-    # Record the dispatching PID as a run artifact, so a killed run can be told
-    # from a live one by hand. Nothing here reads it. Best-effort; never fatal.
-    try:
-        (run_dir / "run.pid").write_text(str(os.getpid()), encoding="utf-8")
-    except Exception:
-        pass
 
     # --git-pr preflight + worktree setup (docs/git-pr-mode-design.md). Run on an
     # isolated git worktree + temp branch so the operator's checkout never moves

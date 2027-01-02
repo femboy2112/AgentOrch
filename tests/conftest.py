@@ -18,6 +18,12 @@ if root_str not in sys.path:
     sys.path.insert(0, root_str)
 
 
+@pytest.fixture(autouse=True)
+def no_codex_list_of_this_machine(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Without this the tests read the model list of whoever runs them: three failed where Codex knew newer models."""
+    monkeypatch.setenv("AGY_CODEX_MODELS_CACHE", str(tmp_path_factory.getbasetemp() / "no-codex-list.json"))
+
+
 def _has_xvfb() -> bool:
     return shutil.which("Xvfb") is not None
 

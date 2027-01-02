@@ -20,10 +20,11 @@ import sys
 from pathlib import Path
 
 from agy_orchestrator.core.agent import install_process_cleanup_handlers
+from agy_orchestrator.core.agents.ollama_worker import KEY_VARIABLE
 from agy_orchestrator.core.reaper import install_hardkill_reaper
 from agy_orchestrator.version import version_string
 from harness import TELEGRAM_REMOVED, roles
-from harness.dispatch import RUNS_DIR, dispatch
+from harness.dispatch import RUNS_DIR, dispatch, resolve_out_dir
 
 # Singleton-broker routing (C4). These imports are stdlib-only / cheap; the
 # broker layer is opt-in and never touched unless --queue/--detach is used or a
@@ -508,13 +509,15 @@ def _broker_kwargs(dispatch_kwargs: dict) -> dict:
     """JSON-safe projection of dispatch kwargs for an IPC submit.
 
     The broker re-invokes ``dispatch_async(**kwargs)`` in its own process, so the
-    kwargs must survive a JSON round-trip. ``out_dir`` is coerced to ``str``;
+    kwargs must survive a JSON round-trip. ``out_dir`` and ``plan_source`` are made
+    absolute here, since a relative one means this caller's folder, not the broker's;
     ``run_id`` is dropped (the broker mints its own run). A live ``plan_graph``
     object is NOT json-safe — callers must reject broker routing when it is set."""
     out = dict(dispatch_kwargs)
     out.pop("run_id", None)
-    if out.get("out_dir") is not None:
-        out["out_dir"] = str(out["out_dir"])
+    for name in ("out_dir", "plan_source"):
+        if out.get(name):
+            out[name] = str(Path(out[name]).expanduser().resolve())
     return out
 
 
@@ -522,6 +525,11 @@ def _cmd_do(args) -> int:
     if roles.ollama_only() and not getattr(args, "direct", False):
         # The old broker cannot globally admit nested Ollama requests yet.
         print("Ollama bootstrap requires --direct (broker disabled)", file=sys.stderr)
+        return 1
+    try:  # before a detached job is accepted, which would fail out of sight
+        resolve_out_dir(args.out_dir)
+    except ValueError as exc:
+        print(f"{C_RED}{exc}{C_RESET}", file=sys.stderr)
         return 1
     gen_chain = args.generator.split(",") if args.generator else None
     crit_chain = args.critic.split(",") if args.critic else None
@@ -1168,6 +1176,8 @@ def main(argv=None) -> int:
         from agy_orchestrator.resurrectio.cli import main as resurrectio_main
 
         return resurrectio_main(argv[1:])
+    # Only the direct route behind `resurrectio` uses this key: no worker, verifier or hook inherits it.
+    os.environ.pop(KEY_VARIABLE, None)
     # Reap any spawned worker trees if this process is killed from outside
     # (kill/pkill SIGTERM/SIGHUP, atexit); SIGKILL is covered by the worker cgroup
     # hard-kill reaper. Both only ever touch workers we spawned.

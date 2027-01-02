@@ -20,12 +20,35 @@ from datetime import datetime, timezone
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-TOADSTOOL_COMMIT = "ef6c3395c725ed146de6e5d46144a1dfeabd8288"
-CATALOG_SHA256 = "a863e1d007cdec28e7e5bc87f3afa6663cfd5de4bd99570a3821a7f1886e6f42"
-# CANDIDATE, NOT ADOPTED. Nothing runs from this: ToadRemote accepts TOADSTOOL_COMMIT alone and refuses a bound
-# submit. It names the source with the admission cutoff that the offline wire tests drive (same catalog).
-# docs/resurrectio/FURNACE_ADAPTER.md says what adoption needs.
-CANDIDATE_TOADSTOOL_COMMIT = "535d3b1c6ab0aee3d5288cac6d77683e65d6bf10"
+
+@dataclass(frozen=True)
+class ClientPin:
+    """One reviewed ToadstoolOS client: its commit, the digest of its files (client_digest), the catalog it
+    carries and whether it holds a submit to an admission cutoff."""
+
+    commit: str
+    files_sha256: str
+    catalog_sha256: str
+    admission_cutoff: bool
+
+
+CLIENT_PIN = ClientPin(
+    commit="ef6c3395c725ed146de6e5d46144a1dfeabd8288",
+    files_sha256="c365486bc8a8a228245f362ce92a02fd598e2c0e23f55f940ec3d753f20e6a9e",
+    catalog_sha256="a863e1d007cdec28e7e5bc87f3afa6663cfd5de4bd99570a3821a7f1886e6f42",
+    admission_cutoff=False,
+)
+# CANDIDATE, NOT ADOPTED. Nothing runs from this: ToadRemote accepts CLIENT_PIN alone. The offline wire tests
+# drive it. Adopting it is one reviewed edit, CLIENT_PIN taking this value whole, and only when
+# docs/resurrectio/FURNACE_ADAPTER.md says so.
+CANDIDATE_CLIENT_PIN = ClientPin(
+    commit="8df5b858087fd7959137038cfc69556049b7048f",
+    files_sha256="2ffd045469bac2f74b278846e45b20fe46adb0ec527bc4b47fbb30fedbcbc43f",
+    catalog_sha256="a863e1d007cdec28e7e5bc87f3afa6663cfd5de4bd99570a3821a7f1886e6f42",
+    admission_cutoff=True,
+)
+TOADSTOOL_COMMIT, CATALOG_SHA256 = CLIENT_PIN.commit, CLIENT_PIN.catalog_sha256
+CLIENT_FILES = "scripts/mycelium"
 RECIPES = {
     "smoke-c": ({}, 600, "build/smoke"),
     "python-unittest": ({"testdir": ("tests", "test", ".")}, 1500, None),
@@ -41,10 +64,16 @@ MAX_JSON = 1024**2
 LIVE_STATES = {"STAGED": "admitted", "ADMITTED": "admitted", "QUEUED": "queued", "RUNNING": "running"}
 REMOTE_STATES = {*LIVE_STATES, "SUCCEEDED", "FAILED", "CANCELED", "INTERRUPTED", "UNKNOWN"}
 STATUS_LINE = re.compile(r"([A-Z]+)(?: \(([A-Z0-9_]+)\))?  ([0-9a-f]{32})")
+# She has no record of the job since a restart, and the client tells how it once saw it end. It may say SUCCEEDED
+# and exit 0. The result is not with her any more, so it is no live verdict.
+LAST_SEEN = re.compile(r"[A-Z]+(?: \([A-Z0-9_]+\))?  ([0-9a-f]{32})  last seen; she has restarted since; "
+                       r"(?:its result was collected here|what she held of it in RAM is gone, and no collect of it "
+                       r"is on record here)")
 # Words the server answers a submit with before it has saved a job. The word alone proves nothing: after_refusal().
 SERVER_REFUSALS = ("ADMISSION_CUTOFF", "BAD_HEADER", "BAD_SPEC", "BUSY", "LOW_RAM", "NEEDS_FETCH",
                    "NO_PRINCIPAL", "NOT_IN_SCOPE", "RETENTION", "SAFE_MODE")
 # What a status says when it could not show a job. Anything else means the server holds one.
+NO_ANSWER_TO_SEND = ("remote_reply_unavailable", "no_authoritative_remote_status")
 NO_JOB_SHOWN = ("unknown_effect", "blocked", "busy", "unavailable", "collection_mismatch")
 
 
@@ -191,7 +220,10 @@ def cancel_permit_path(op: Operation) -> Path:
 
 
 def private_directory(path: Path) -> None:
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Never make the parents: on a disk that is not mounted that would start an empty state, and an empty state
+    # says that nothing was sent, counted or revoked.
+    require(path.parent.is_dir(), "state_parent_directory_missing")
+    path.mkdir(mode=0o700, exist_ok=True)
     info = path.lstat()
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077,
             "private_state_directory_required")
@@ -309,18 +341,38 @@ def seal_source(op: Operation, work: Path) -> tuple[Path, dict]:
     return repo, {"kind": "git-commit", "commit": op.commit, "archive_sha256": sha, "archive_bytes": size}
 
 
+def client_digest(checkout: Path) -> str:
+    """One digest over the name and bytes of every file in the client's folder. Git's status can be told to
+    overlook a changed file and does not name an ignored one. Python's own __pycache__ is left out: the
+    client is started so that it reads none (ToadRemote)."""
+    root = checkout / CLIENT_FILES
+    files = {}
+    for current, folders, names in os.walk(root, followlinks=False):
+        folders[:] = [name for name in folders if name != "__pycache__"]
+        linked = [name for name in folders if (Path(current) / name).is_symlink()]  # refused as no regular file
+        for path in (Path(current) / name for name in names + linked):
+            files[path.relative_to(root).as_posix()] = file_bytes(path, MAX_SOURCE, digest=True).decode()
+    return hashlib.sha256(encode(files)).hexdigest()
+
+
 class ToadRemote:
     """Invoke only the pinned client, through its documented job-only route."""
 
-    supports_admission_cutoff = False
+    supports_admission_cutoff = CLIENT_PIN.admission_cutoff
 
     def __init__(self, op: Operation):
         require(git(op.client_checkout, "rev-parse", "--show-toplevel").decode().strip() == str(op.client_checkout)
-                and git(op.client_checkout, "rev-parse", "HEAD").decode().strip() == TOADSTOOL_COMMIT
+                and git(op.client_checkout, "rev-parse", "HEAD").decode().strip() == CLIENT_PIN.commit
                 and not git(op.client_checkout, "status", "--porcelain", "--untracked-files=all"),
                 "reviewed_toadstool_checkout_required")
+        require(client_digest(op.client_checkout) == CLIENT_PIN.files_sha256, "reviewed_client_files_changed")
+        # -B stops Python writing bytecode, not reading it: a planted __pycache__ beside the reviewed files would run
+        # in their place. This folder is looked in instead. Nothing makes it, so there is no bytecode to find.
+        bytecode = op.state_dir / "no-bytecode"
+        require(not os.path.lexists(bytecode), "client_bytecode_folder_present")
         ssh = Path.home() / ".ssh"
-        self.command = ("/usr/bin/python3", "-IB", str(op.client_checkout / "scripts/mycelium/toad-remote"),
+        self.command = ("/usr/bin/python3", "-IB", "-X", f"pycache_prefix={bytecode}",
+                        str(op.client_checkout / CLIENT_FILES / "toad-remote"),
                         "--key", str(ssh / "toadstool-furnace/id_ed25519"),
                         "--known-hosts", str(ssh / "toadstool-r420/pinned_hosts"))
         self.cwd = op.client_checkout
@@ -391,6 +443,10 @@ def remote_state(client, args: tuple[str, ...], job_id: str) -> tuple[str, str |
                   f"Check status {job_id} for an earlier attempt.")
         if lines.count(cutoff) == 1:
             return "blocked", "handoff_transport_cutoff"
+    if args[0] == "status" and not matches:
+        seen = [match[1] for line in lines if (match := LAST_SEEN.fullmatch(line))]
+        if seen == [job_id]:
+            return "interrupted", "ended_before_restart"
     if len(matches) != 1:
         return "unknown_effect", "no_authoritative_remote_status"
     state, reason, _ = matches[0].groups()
@@ -404,7 +460,9 @@ def after_refusal(client, job_id: str, word: str) -> dict:
     """A refusal shows that nothing was saved only when the server then has no job under the ID."""
     try:
         _, seen = remote_state(client, ("status", job_id), job_id)
-    except (OSError, FurnaceError, subprocess.SubprocessError, KeyboardInterrupt):
+    except KeyboardInterrupt:  # somebody said stop in the middle of the send
+        return {"status": "unknown_effect", "reason": "server_refusal_unverified", "send_cut_off": True}
+    except (OSError, FurnaceError, subprocess.SubprocessError):
         seen = None
     if seen != "NO_RECORD":
         return {"status": "unknown_effect", "reason": "server_refusal_unverified"}
@@ -597,11 +655,15 @@ def run(op: Operation, action: str, client=None, *, binding: SubmissionBinding |
                 try:
                     status, reason = remote_state(client, args, op.job_id)
                 except (OSError, FurnaceError, subprocess.SubprocessError, KeyboardInterrupt):
-                    return store(status="unknown_effect", reason="client_disconnected_after_durable_intent")
+                    # send_cut_off stays in the record when a later look finds the job: somebody may have said stop.
+                    return store(status="unknown_effect", reason="client_disconnected_after_durable_intent",
+                                 send_cut_off=True)
                 if status == "refused":
                     return store(**after_refusal(client, op.job_id, reason))
-                unsent = {"refusal": [status, reason]} if reason == "handoff_transport_cutoff" else {}
-                return store(status=status, reason=reason, **unsent)
+                # A client that was killed or lost her does not raise, it ends without an answer about the job.
+                extra = ({"refusal": [status, reason]} if reason == "handoff_transport_cutoff" else
+                         {"send_cut_off": True} if reason in NO_ANSWER_TO_SEND else {})
+                return store(status=status, reason=reason, **extra)
         require(record is not None, "no_persisted_send_intent")
         results = op.state_dir / "results"
         private_directory(results)

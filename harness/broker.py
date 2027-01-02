@@ -267,6 +267,10 @@ class Broker:
                 asked = [kwargs.pop(k, None) for k in ("telegram_enabled", "telegram_verbosity")]
                 if any(asked):
                     logger.warning(TELEGRAM_REMOVED)
+                # A job from an older CLI or another client: its caller's folder is not known here.
+                out_dir = kwargs.get("out_dir")
+                if out_dir and not Path(out_dir).expanduser().is_absolute():
+                    raise ValueError(f"relative out_dir {out_dir!r} in a queued job; submit it again")
                 raw = await self.dispatch_fn(**kwargs)
             except asyncio.CancelledError:
                 raise

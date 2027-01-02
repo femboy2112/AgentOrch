@@ -4,7 +4,7 @@ The operator CLI uses the scoped catalog in ToadstoolOS `ef6c3395c725ed146de6e5d
 
 ## Approved synthetic job
 
-On the enrolled laptop, keep the reviewed ToadstoolOS checkout, approved fixture repository and private persistent state directory separate. The adapter asks `toad-remote` to use the standard scoped key and pinned-hosts files. Confirm physical qualification and enrollment with the operator first. Use a synthetic fixture commit containing a passing `unittest` case. Write an operator-owned JSON file and replace the example paths, full commit and job ID. Generate a new ID for each separately approved operation with `python -c 'import secrets; print(secrets.token_hex(16))'`.
+On the enrolled laptop, keep the reviewed ToadstoolOS checkout, approved fixture repository and private persistent state directory separate. All three are absolute paths without links or `~`. The folder above the state directory must exist: on a disk that is not mounted the adapter refuses (`state_parent_directory_missing`) instead of starting an empty state that remembers no send. The adapter asks `toad-remote` to use the standard scoped key and pinned-hosts files. Confirm physical qualification and enrollment with the operator first. Use a synthetic fixture commit containing a passing `unittest` case. Write an operator-owned JSON file and replace the example paths, full commit and job ID. Generate a new ID for each separately approved operation with `python -c 'import secrets; print(secrets.token_hex(16))'`.
 
 ```json
 {
@@ -112,20 +112,48 @@ A bound `cancel` needs the grant to be unexpired, or a separate cancel permit. T
 The permit is the adapter's rule. The server does not know of it: there the job key may cancel its own jobs at any
 time, and the console can always stop a job. There is no command line for bound operations.
 
-### The candidate source, not adopted
+### The client pin, and the candidate that is not adopted
 
-`furnace.CANDIDATE_TOADSTOOL_COMMIT` is `535d3b1c6ab0aee3d5288cac6d77683e65d6bf10` (client blob
-`187d043d290881a9c19f4473b832c32c795a74bb`, catalog unchanged). Only the offline wire tests use it, through
-`AGY_TOADSTOOL_CUTOFF_FIXTURE`. `ToadRemote` still accepts `TOADSTOOL_COMMIT` alone and does not declare the
-cutoff, so a bound submit is refused. Adopting it would need, in order:
+The pin is one value, `furnace.CLIENT_PIN`: the commit, the SHA-256 over the name and bytes of every file under
+`scripts/mycelium` (`client_digest`), the catalog digest and whether the client holds a submit to an admission
+cutoff. Before each use `ToadRemote` checks the commit, a clean `git status` and then the digest. Git alone is not
+enough: it can be told to overlook a changed file, and it does not name an ignored one. `preflight` checks the
+catalog against what the server reports. Python's own `__pycache__` is outside the digest, and the client is started
+with `-X pycache_prefix` on a folder that does not exist, so it reads no bytecode from beside the reviewed files.
 
-1. That ToadstoolOS source reviewed and on `main`.
-2. A server with the cutoff running on the R420. That is an image or candidate-server decision of the owner's.
-3. Every operation recorded under the old pin collected or reconciled first. `TOADSTOOL_COMMIT` is part of each
-   operation's pin, so after the change the adapter refuses the old records and prepared handoffs.
-4. A reviewed change that sets `TOADSTOOL_COMMIT` to the adopted commit and `ToadRemote.supports_admission_cutoff`
-   to true, with these tests run against it.
-5. The job-only enrollment and physical qualification described above, which have not run.
+`furnace.CANDIDATE_CLIENT_PIN` is `8df5b858087fd7959137038cfc69556049b7048f` (client blob
+`3f07fb402f6bd4f85caece896559413712cbd34e`, catalog unchanged). It is ToadstoolOS `main` since
+2027-01-01, its own gate green there, and it is **not adopted**: no image with it runs on the R420. Only the offline wire tests use it, through `AGY_TOADSTOOL_CUTOFF_FIXTURE`. `ToadRemote` still accepts
+`CLIENT_PIN` alone and a bound submit is refused.
+
+`CLIENT_PIN` may take the candidate's value when all of this holds, and not before:
+
+1. That exact commit is on ToadstoolOS `main` and its full gate is green on that head. If RC.9 is cut from another
+   commit, the candidate changes first (commit and `client_digest` of a clean checkout) and the wire tests run again.
+2. An image with the cutoff runs on the R420. RC.8 (`99770f0a`) has none and answers `BAD_SPEC`. The adapter speaks
+   to the installed server only, so a candidate server in RAM does not count.
+3. Every operation recorded under the old pin is collected or reconciled. The commit is part of each operation's
+   pin, so afterwards the adapter refuses the old records and prepared handoffs.
+4. The tests below pass with no skips on the exact AgentOrch head, with clean checkouts of both commits.
+5. The owner says yes. The pin is hers to move.
+
+The change is then that one value, the two assertions of
+`test_the_default_client_refuses_the_candidate_source` that say it has not happened, and the commit named here and
+in the [runbook](R420_RUNBOOK.md). Adopting it enrolls no key and qualifies nothing on the server.
+
+What the six verbs the adapter uses (`doctor`, `ready`, `submit`, `status`, `collect`, `cancel`) say differently
+between the pinned client and the candidate, read from the source and not yet seen in a test:
+
+| Change | What the adapter makes of it |
+| --- | --- |
+| `submit` takes `--admit-before` and can answer `SEND_CUTOFF` or `ADMISSION_CUTOFF` | as in the table above |
+| `status` of a job she lost in a restart, that this laptop had seen end, says how it ended: `SUCCEEDED  ID  last seen; she has restarted since; ...`, exit 0. It was `INTERRUPTED (REBOOT)` | `interrupted` / `ended_before_restart`. Never a success: the result is not with her |
+| `status` may add a `COPIES` line | not read. It is her word, and no custody check |
+| a refused key says `KEY_REFUSED`, not `UNREACHABLE`; still exit 69 | `unavailable`, or `unknown_effect` after a send |
+| `collect` with a job key says what second copies she made | not read |
+| the start of a job ID will do, and `TAKEN  ID` goes to stderr | never used: the adapter sends all 32 digits, and a shorter ID in a reply matches nothing |
+
+A reply that matches none of the known lines is `unknown_effect`.
 
 The scoped fixture uses a simulated job principal and local pipes. Unbound operator submissions keep the existing
 client contract. No model-facing submit route exists. A graph node can ask for a job through the
@@ -133,4 +161,6 @@ client contract. No model-facing submit route exists. A graph node can ask for a
 separate verifier and NAS custody check attach their evidence.
 
 On 2026-12-31, on the laptop, `tests/test_resurrectio_furnace.py` and `tests/test_furnace_handoff.py` passed 48
-tests with no skips, against clean checkouts of the pinned and the candidate source. This is fixture evidence.
+tests with no skips, against clean checkouts of the pinned source and of the candidate of that day (`535d3b1c`).
+On 2027-01-01 the whole suite passed at `879a055` with clean checkouts of the pin and of `8df5b858`, these tests
+among them and not skipped (2,458 passed, 4 skipped, none of them a wire test). This is fixture evidence.

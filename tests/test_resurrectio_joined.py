@@ -4,9 +4,9 @@ Fixtures only: a loopback model daemon and a stand-in for the Furnace wire. The 
 the candidate ToadstoolOS client and server runs over their own fake pipes when its checkout is named."""
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -19,15 +19,15 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from test_resurrectio_furnace import PRINCIPAL, FakeRemote
+from test_resurrectio_furnace import PRINCIPAL, FakeRemote, upstream_loopback
 from test_resurrectio_runtime import Daemon, write
 
 from agy_orchestrator.execution import furnace, furnace_handoff
 from agy_orchestrator.resurrectio import broker, cli, runtime
-from agy_orchestrator.resurrectio.joined import INTENT, PROPOSAL, SETTLED
+from agy_orchestrator.resurrectio.joined import INTENT, PENDING, PROPOSAL, SETTLED
 from agy_orchestrator.resurrectio.runtime import Run
 from agy_orchestrator.resurrectio.spec import Refused, Task, digest, source_files, tree_digest
-from agy_orchestrator.resurrectio.state import Admission, Journal, private_dir
+from agy_orchestrator.resurrectio.state import Admission, Journal, Uncertain, private_dir
 from scripts.resurrectio_fixture import NORMALIZE_SOLUTION, git, prepare_joined, write_json
 
 BASE = b'print("A old")\n'
@@ -35,6 +35,7 @@ GOOD = b'print("A ready")\n'
 WRONG = b'print("A wrong")\n'
 ALSO_WRONG = b'print("A still wrong")\n'
 RUN = "joined"
+IMAGE = "e" * 40  # the commit the stand-in server says it was built from
 
 # The adapter client and the broker command as two real processes, for the signals of a real kill.
 SLOW_CLIENT = """
@@ -76,6 +77,16 @@ def attempt(content, previous=BASE):
     return [[write(content, previous, "a.py")], None]
 
 
+class LostConnection(Exception):
+    """Raised by a hook of the fake below: the real client then ends with this code, it does not raise."""
+
+    code = 69
+
+
+class KilledClient(LostConnection):
+    code = -9
+
+
 class Wire:
     """The Furnace side as the adapter sees it: a job exists only once a send placed it."""
 
@@ -100,11 +111,18 @@ class Wire:
 
     def __call__(self, args):
         self.calls.append(args)
+        try:
+            return self._answer(args)
+        except LostConnection as ended:
+            return ended.code, b""
+
+    def _answer(self, args):
         verb = args[0]
         self.on.get(verb, lambda _args: None)(args)
         if verb == "doctor":
             return 0, furnace.encode({"caller": {"principal": PRINCIPAL, "role": "job"},
-                                     "catalog_sha256": furnace.CATALOG_SHA256, "enforce": True})
+                                     "catalog_sha256": furnace.CATALOG_SHA256, "enforce": True,
+                                     "environment": {"schema": 1, "image": IMAGE, "packages": None}})
         if verb == "ready":
             return 0, b"ANSWER  YES  for catalog\n"
         if verb == "submit":
@@ -498,6 +516,105 @@ class JoinedPathTests(Joined):
         self.assertEqual(self.step(wire, grant)["status"], "settled")
         self.assertEqual(len(wire.verbs("submit")), 1)
 
+    def test_grant_state_that_lost_a_sent_operation_neither_sends_nor_settles(self):
+        """As when the state folder's disk is not mounted, or the folder was emptied or put elsewhere."""
+        self.proposed()
+        wire, grant = Wire(finishes="RUNNING"), self.grant()
+        self.assertEqual(self.step(wire, grant)["status"], "waiting")
+        kept = self.furnace_state.rename(self.root / "kept")
+        calls = list(wire.calls)
+        for action in (self.step, self.cancel):
+            with self.subTest(action=action.__name__), \
+                    self.assertRaisesRegex(Uncertain, "does not hold an operation this run recorded"):
+                action(wire, grant)
+        self.assertEqual(wire.calls, calls)
+        self.assertIsNone(self.checkpoint(SETTLED.format("a", 1)))
+        shutil.rmtree(self.furnace_state)
+        kept.rename(self.furnace_state)  # mounted again: the same job is read back
+        wire.jobs = dict.fromkeys(wire.jobs, "SUCCEEDED")
+        self.assertEqual(self.step(wire, grant)["status"], "settled")
+        self.assertEqual(len(wire.verbs("submit")), 1)
+
+    def lose_state_then_refuse(self, wire, grant):
+        """The state folder goes between two operations. Nothing may be sent; then it is put back."""
+        kept = self.furnace_state.rename(self.root / "kept")
+        calls = list(wire.calls)
+        with self.assertRaisesRegex(Uncertain, "does not hold an operation this run recorded"):
+            self.step(wire, grant)
+        self.assertEqual(wire.calls, calls)
+        shutil.rmtree(self.furnace_state)
+        kept.rename(self.furnace_state)
+
+    def test_grant_state_lost_between_attempts_does_not_start_the_count_again(self):
+        wire, grant = Wire(), self.grant(count=1)
+        with Daemon(attempt(WRONG) + attempt(GOOD, WRONG)) as daemon:
+            self.graph(daemon)
+            self.step(wire, grant)
+            self.assert_waiting(self.graph(), 2)
+        self.lose_state_then_refuse(wire, grant)
+        self.assertIsNone(self.checkpoint(INTENT.format("a", 2)))
+        with self.assertRaisesRegex(Refused, "count is exhausted"):
+            self.step(wire, grant)
+        self.assertEqual(len(wire.verbs("submit")), 1)
+
+    def test_grant_state_lost_between_attempts_does_not_lift_a_revocation(self):
+        wire, grant = Wire(), self.grant(count=2)
+        with Daemon(attempt(WRONG) + attempt(GOOD, WRONG)) as daemon:
+            self.graph(daemon)
+            self.step(wire, grant)
+            self.assert_waiting(self.graph(), 2)
+        broker.revoke(grant, principal="controller")
+        self.lose_state_then_refuse(wire, grant)
+        with self.assertRaisesRegex(Refused, "revoked"):
+            self.step(wire, grant)
+        self.assertEqual(len(wire.verbs("submit")), 1)
+
+    def test_grant_state_lost_between_nodes_does_not_start_the_count_again(self):
+        wire = Wire()
+        with Daemon(attempt(GOOD) + [[write(GOOD, BASE, "b.py")], None]) as daemon:
+            raw = self.two_nodes(daemon.server.server_port, "b", after=["a"], furnace="python-tests")
+            self.graph(raw=raw)
+            grant = self.grant(count=1)
+            self.step(wire, grant)
+            self.assertEqual(self.graph()["detail"]["node"], "b")
+        self.lose_state_then_refuse(wire, grant)
+        with self.assertRaisesRegex(Refused, "count is exhausted"):
+            self.step(wire, grant)
+        self.assertEqual(len(wire.verbs("submit")), 1)
+
+    def test_a_grant_whose_state_folder_has_no_parent_is_refused_and_not_started_afresh(self):
+        self.proposed()
+        gone = self.root / "not mounted"
+        wire, grant = Wire(), self.grant(state_dir=str(gone / "state"))
+        for action in (lambda: self.step(wire, grant), lambda: self.cancel(wire, grant),
+                       lambda: broker.revoke(grant, principal="controller")):
+            with self.assertRaisesRegex(furnace.FurnaceError, "state_parent_directory_missing"):
+                action()
+        self.assertFalse(gone.exists())
+        self.assert_nothing_sent(wire)
+        out = StringIO()
+        with redirect_stdout(out):  # the run state is held to the same rule
+            code = cli.main(["--state-dir", str(gone / "runs"), "status", RUN])
+        self.assertEqual((code, json.loads(out.getvalue())["status"], gone.exists()), (1, "blocked", False))
+
+    def test_a_job_that_ended_before_a_restart_settles_as_unusable_and_not_as_green(self):
+        self.proposed()
+        wire, grant = Wire(finishes="RUNNING"), self.grant()
+        self.assertEqual(self.step(wire, grant)["status"], "waiting")
+        [job] = wire.jobs
+
+        def after_restart(args):
+            if args[0] == "status":
+                return 0, (f"SUCCEEDED  {job}  last seen; she has restarted since; what she held of it in RAM is "
+                           "gone, and no collect of it is on record here\n").encode()
+            return (1, b"UNKNOWN_JOB  no such job\n") if args[0] == "collect" else wire(args)
+
+        after_restart.supports_admission_cutoff = True
+        self.assertEqual(self.step(after_restart, grant)["job"], "interrupted")
+        view = self.graph()
+        self.assertEqual((view["status"], view["artifact"]), ("failed", None), view)
+        self.assertEqual(len(wire.verbs("submit")), 1)
+
     def test_only_the_named_principal_revokes(self):
         with self.assertRaisesRegex(Refused, "wrong principal"):
             broker.revoke(self.grant(), principal="someone")
@@ -721,6 +838,20 @@ class JoinedPathTests(Joined):
                 self.assertEqual(self.graph()["status"], "review_required")
                 self.assertEqual(len(wire.verbs("submit")), 1)
 
+    def test_a_stop_after_the_last_answer_of_the_model_does_not_become_a_wait_for_the_broker(self):
+        with Daemon(attempt(GOOD)) as daemon:
+            raw = self.manifest(daemon.server.server_port)
+            with Journal(self.state, RUN, create=True) as journal:
+                Run(journal, self.admission, lambda: journal.get(PENDING) is not None).execute(raw)
+                self.assertEqual(journal.inspect()["status"], "interrupted")
+        wire = Wire()
+        try:
+            self.step(wire, self.grant())
+        except Exception:  # however it says no, it may not send
+            pass
+        self.assert_nothing_sent(wire)
+        self.assert_waiting(self.graph())  # the proposal is kept and a resume goes on with it
+
     def test_a_held_run_or_grant_state_is_busy_and_not_a_second_send(self):
         from agy_orchestrator.resurrectio.state import Backpressure, lock
 
@@ -897,12 +1028,12 @@ class CandidateWireTests(Joined):
     def test_joined_red_then_green_over_the_candidate_client_and_server(self):
         checkout = Path(os.environ["AGY_TOADSTOOL_CUTOFF_FIXTURE"]).resolve()
         self.assertEqual(furnace.git(checkout, "rev-parse", "HEAD").decode().strip(),
-                         furnace.CANDIDATE_TOADSTOOL_COMMIT)
+                         furnace.CANDIDATE_CLIENT_PIN.commit)
         self.assertEqual(furnace.git(checkout, "status", "--porcelain", "--untracked-files=all"), b"")
-        spec = importlib.util.spec_from_file_location("furnace_upstream_loopback",
-                                                      checkout / "tests/test_furnace_loopback.py")
-        upstream = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(upstream)
+        with upstream_loopback(checkout) as upstream:
+            self.drive(checkout, upstream)
+
+    def drive(self, checkout, upstream):
         case = self
 
         class Over(upstream.OwnershipLoopbackTests):
